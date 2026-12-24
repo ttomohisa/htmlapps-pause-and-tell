@@ -147,6 +147,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
         node.setAttribute(attribute,node.getAttribute('data-'+lang+'-'+attribute));
     }
     $('language').textContent = lang === 'ja' ? 'EN' : 'JA';
+    $('language').title = lang === 'ja' ? '英語に切り替え' : 'Switch to Japanese';
+    $('language').setAttribute('aria-label', $('language').title);
     updateSummary();
     renderCapabilities();renderRecovery();renderDurationBudget();renderRecordingClock();renderCleanupWarning();updateDrawingControls();updateWorkflow();
     updateSourcePlaybackLabel();
