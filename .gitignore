@@ -5,3 +5,5 @@ dist/*
 *.part
 .DS_Store
 Thumbs.db
+/experiments/insertion-poc/node_modules/
+/experiments/insertion-poc/dist/

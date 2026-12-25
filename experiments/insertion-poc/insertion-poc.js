@@ -1256,3 +1256,60 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   });
   translate();setBusy(false);void inspectCapabilities();
 })();
+
+// Only public build metadata belongs on the clipboard.
+(() => {
+  'use strict';
+  const panel = document.querySelector('[data-bk-panel="help"]');
+  const about = panel.querySelector('[data-bk-about]');
+  const info = about.querySelector('[data-bk-info]');
+  const copy = info.querySelector('[data-bk-copy]');
+  const status = info.querySelector('[role="status"]');
+  const selection = info.querySelector('[data-bk-select]');
+  let action = 0;
+  const japanese = () => document.documentElement.lang.startsWith('ja');
+  function clearFeedback() {
+    action++;
+    selection.hidden = true;
+    selection.value = '';
+    status.textContent = '';
+  }
+  function showBuildTime() {
+    const stamp = about.querySelector('#builtAt, #buildDate, #buildTime, #appBuildUtc, #buildMeta, [data-bk-time]');
+    if (stamp) stamp.textContent = info.dataset.built;
+  }
+  about.addEventListener('toggle', () => {
+    if (about.open) showBuildTime();
+    else clearFeedback();
+  });
+  about.querySelector('summary').addEventListener('click', showBuildTime);
+  function resetAbout() {
+    clearFeedback();
+    about.open = false;
+    about.querySelectorAll('details[open]').forEach(node => { node.open = false; });
+  }
+  panel.addEventListener('close', resetAbout);
+  if (panel.tagName === 'DIV') {
+    new MutationObserver(() => {
+      if (!panel.getClientRects().length) resetAbout();
+    }).observe(panel, {attributes:true, attributeFilter:['hidden','class','style','aria-hidden']});
+  }
+  copy.addEventListener('click', async () => {
+    clearFeedback();
+    const current = action;
+    const {name, version, built, variant, revision} = info.dataset;
+    const text = [name, 'v' + version, built, variant, revision].filter(Boolean).join(' / ');
+    try {
+      await navigator.clipboard.writeText(text);
+      if (action === current) status.textContent = japanese() ? 'コピーしました' : 'Copied';
+    } catch {
+      if (action !== current || !about.open) return;
+      status.textContent = japanese() ? '選択した文字を手動でコピーしてください。' : 'Copy the selected text manually.';
+      selection.setAttribute('aria-label', japanese() ? 'バージョン情報' : 'Version info');
+      selection.value = text;
+      selection.hidden = false;
+      selection.focus();
+      selection.select();
+    }
+  });
+})();

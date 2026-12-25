@@ -133,3 +133,7 @@ Application code is licensed under the [MIT License](LICENSE). Bundled libraries
 ## Catalog metadata
 
 `app.config.json` describes the version, standalone distribution and network-blocking policy. Metadata does not add runtime network permissions. The normal build creates `dist/index.html`, its byte-identical root `pause-and-tell.html`, and the self-extracting variant. These are distributions of the same editor.
+
+## Version and licensing
+
+In Help, open **About this app** for the version, UTC build time, full app license and source address. This works even in a saved HTML file with no connection. **Copy version info** copies only public build details. Input and filenames stay out of the clipboard. Review the separate credits and licenses for bundled software or assets.

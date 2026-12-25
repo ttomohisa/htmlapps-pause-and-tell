@@ -8,7 +8,14 @@ test('the active insertion entry uses the canonical exact English badge',()=>{
 });
 test('existing compact-workflow footer hiding and release version are retained',()=>{
  assert.match(source,/@media \(max-width: 767px\), \(pointer: coarse\) and \(max-height: 600px\) \{[\s\S]*?footer \{ display: none; \}/);
- assert.match(source,/id="versionBadge">v1\.0\.1<\/span>/);
+ {
+    const expected = source.includes('<!--BK:VERSION-->') ? '<!--BK:VERSION-->' : JSON.parse(fs.readFileSync(path.join(root,'app.config.json'),'utf8')).version;
+    assert.doesNotMatch(source, /<[^>]*\b(?:class="version(?:-badge)?"|id="versionBadge")/);
+    const footer = source.match(/<footer\b[^>]*data-bk-footer[\s\S]*?<\/footer>/)[0];
+    const about = source.match(/<details [^>]*data-bk-about[^>]*>[\s\S]*?<dd[^>]*>([^<]*(?:<!--BK:VERSION-->)?[^<]*)<\/dd>/);
+    assert.ok(footer.includes('v' + expected));
+    assert.equal(about[1].replace(/^v/, ''), expected);
+  }
  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'app.config.json'),'utf8')).version,'1.0.1');
 });
 

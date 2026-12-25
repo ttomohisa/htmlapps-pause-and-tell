@@ -1,0 +1,14 @@
+{
+  "license": "MIT License",
+  "licenseHeading": "MIT License",
+  "copyright": "Copyright (c) 2026 ttomohisa",
+  "repository": "",
+  "includeNotices": true,
+  "bundled": [
+    {
+      "name": "Mediabunny (MPL-2.0)",
+      "file": "licenses/bundled/mediabunny-MPL-2.0.txt",
+      "sha256": "86cf9656479f1edb82245b985f4a2cc0d503b945766ebeda4269c60b307699ae"
+    }
+  ]
+}

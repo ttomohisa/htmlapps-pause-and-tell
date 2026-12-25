@@ -2,7 +2,7 @@
 // CI-only native layout checks; synthetic inputs never request camera/microphone access.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
-const cfg={"slug": "pause-and-tell", "bp": 767, "short": 600, "landscape": false, "lang": "#language", "version": "#versionBadge", "value": "v1.0.1", "badge": ".local-badge > span", "meta": false, "head": "#helpDialog > .dialog-header", "close": "#closeHelpButton"};
+const cfg={"slug": "pause-and-tell", "bp": 767, "short": 600, "landscape": false, "lang": "#language", "badge": ".local-badge > span", "head": "#helpDialog > .dialog-header", "close": "#closeHelpButton"};
 const results=path.resolve(__dirname,'../test-results/mobile-layout');
 async function bounds(locator,width,height,label){const r=await locator.boundingBox();assert.ok(r&&r.x>=0&&r.x+r.width<=width+1&&r.y>=0&&r.y+r.height<=height+1,label+': '+JSON.stringify(r));}
 async function smoke(page,file){
@@ -35,9 +35,13 @@ async function main(){
   try{
    await page.goto(pathToFileURL(path.resolve(__dirname,'..',file)).href);await page.locator('#helpButton').waitFor();
    if(await page.locator('html').getAttribute('lang')!==language)await page.locator(cfg.lang).click();await page.locator(cfg.lang).click();await page.locator(cfg.lang).click();assert.equal(await page.locator('html').getAttribute('lang'),language,label+': repeated localization');
-   assert.equal((await page.locator(cfg.version).textContent()).trim(),cfg.value,label+': existing header version');
+   const expectedVersion = require('../app.config.json').version;
+   assert.equal(await page.locator('header #versionBadge, header .version-badge, .app-header .version').count(), 0);
+   const appFooter = page.locator('[data-bk-footer]');
+   assert.ok((await appFooter.textContent()).includes('v' + expectedVersion));
+   assert.equal(await page.locator('[data-bk-about] [data-bk-info]').getAttribute('data-version'), expectedVersion);
    assert.equal((await page.locator(cfg.badge).textContent()).trim(),language==='ja'?'完全ローカル処理':'Fully local processing');
-   assert.equal(await page.locator('.local-badge').isVisible(),!compact,label+': local-processing badge is desktop-only');
+   assert.equal(await page.locator('.local-badge').isVisible(),width>820&&!compact,label+': local-processing badge is desktop-only');
    assert.equal(await page.locator('#sourceFallbackButton').isVisible(),compact,label+': alternative file picker is mobile-only');
    assert.equal(await page.locator('#sourceFallbackFile').getAttribute('accept'),null,label+': fallback picker is unrestricted');
    if(compact){
@@ -57,16 +61,14 @@ async function main(){
    await page.locator(cfg.lang).click();
    assert.equal(await page.locator('html').getAttribute('lang'),language,label+': language restored');
    if(await page.locator('.local-badge').isVisible())assert.ok(await page.locator('.local-badge').evaluate(el=>{const b=el.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(el.querySelector('span'));return b.left>=0&&b.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1&&[...range.getClientRects()].every(r=>r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1);}),label+': rendered badge fits');
-   assert.equal(await page.locator('body > footer').isVisible(),!compact,label+': existing footer visibility');
-   if(cfg.meta){assert.equal(await page.locator('#helpVersion').count(),1);assert.equal(await page.locator('#helpVersion').textContent(),'Practice Mirror v1.0.2');assert.equal(await page.locator('main #helpVersion').count(),0);assert.doesNotMatch(await page.locator('footer').textContent(),/v1\.0\.2/);}
+   assert.equal(await page.locator('body > footer').isVisible(),page.viewportSize().width > 820,label+': existing footer visibility');
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+': page width');
    await page.locator('#helpButton').focus();await page.keyboard.press('Enter');const body=page.locator('#helpDialog > .dialog-body');
-   if(cfg.meta){assert.ok(await body.evaluate(el=>el.lastElementChild.id==='helpVersion'),label+': metadata final in actual scroll body');assert.equal(await page.locator('#helpVersion').isVisible(),!compact,label+': original metadata hiding');}
    // Pause's existing license disclosure uses the pointer route; no dismissal behavior is changed by this wording-only fix.
-   if(!cfg.meta){await page.locator('.pt-license > summary').click();assert.equal(await page.locator('.pt-license').getAttribute('open'),'');assert.equal(await page.locator('#helpDialog').isVisible(),true);}
+   {await page.locator('.pt-license > summary').click();assert.equal(await page.locator('.pt-license').getAttribute('open'),'');assert.equal(await page.locator('#helpDialog').isVisible(),true);}
    await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-   const finalSelector=cfg.meta?(compact?'#helpDialog [data-lang-block="'+language+'"] > p:last-child':'#helpVersion'):'.pt-license pre';
-   const tail=await page.locator(finalSelector).evaluate(el=>{const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let last;while(w.nextNode())if(w.currentNode.textContent.trim())last=w.currentNode;const range=document.createRange(),end=last.textContent.trimEnd().length;range.setStart(last,end-1);range.setEnd(last,end);return range.getBoundingClientRect().toJSON();});
+   const finalSelector='.pt-license pre';
+   const tail=await page.locator(finalSelector).evaluate(el=>{el.scrollIntoView({block:'end'});const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let last;while(w.nextNode())if(w.currentNode.textContent.trim())last=w.currentNode;const range=document.createRange(),end=last.textContent.trimEnd().length;range.setStart(last,end-1);range.setEnd(last,end);return range.getBoundingClientRect().toJSON();});
    const bb=await body.boundingBox(),db=await page.locator('#helpDialog').boundingBox();console.log('GEOMETRY '+label+' '+JSON.stringify({tail,body:bb,dialog:db}));
    assert.ok(tail.x>=0&&tail.right<=width&&tail.y>=Math.max(0,bb.y,db.y)-1&&tail.bottom<=Math.min(height,bb.y+bb.height,db.y+db.height)+1,label+': final Help character reachable');
    assert.ok(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1),label+': Help width');await bounds(page.locator(cfg.head),width,height,label+': header');await bounds(page.locator(cfg.head+' h2'),width,height,label+': title');await bounds(page.locator(cfg.close),width,height,label+': Close');

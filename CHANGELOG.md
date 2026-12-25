@@ -40,6 +40,9 @@
 
 ## Unreleased (v1.0.0 retained)
 
+- Place the version and app license in the desktop footer. Make version details, source and the license available offline in Help on phones and desktops.
+- Add a version-only copy action with a manual fallback when clipboard access is denied.
+
 - Add optional microphone-free silent explanations using elapsed start-to-finish time, with timestamped drawings and safe redo/cancel.
 - Clarify video selection, explanation creation and finished-video saving; remove device diagnostic UI and redundant format notice.
 - Preserve existing export limits, source audio timing and last-good result protection.
