@@ -14,7 +14,7 @@ A privacy-focused, single-HTML app for recording narrated drawings and inserting
 
 GitHub Pages delivers the initial HTML. After it loads, video import, narration recording, drawing and composition are processed locally on your device. Selected videos and recorded audio are not automatically uploaded.
 
-[![Pause & Tell v1.0.0 recording an explanation over a synthetic test video](assets/screenshot.en.png)](https://ttomohisa.github.io/htmlapps-pause-and-tell/)
+[![Pause & Tell with a ball circled on a paused pool video and an arrow pointing toward the corner pocket](assets/screenshot-en.png)](https://ttomohisa.github.io/htmlapps-pause-and-tell/)
 
 ## Features
 

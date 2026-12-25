@@ -14,7 +14,7 @@
 
 GitHub Pagesから最初のHTMLを読み込んだ後、動画の読み込み・説明の録音・描画・動画作成は端末内で処理されます。選択した動画や録音音声は自動アップロードされません。
 
-[![Pause & Tell v1.0.0で合成テスト動画に説明を録音している画面](assets/screenshot.ja.png)](https://ttomohisa.github.io/htmlapps-pause-and-tell/)
+[![Pause & Tellでビリヤードの動画を止め、狙う球を丸で囲み、ポケットの方向を矢印で示した画面](assets/screenshot.png)](https://ttomohisa.github.io/htmlapps-pause-and-tell/)
 
 ## 主な機能
 
