@@ -1,4 +1,4 @@
-# Pause & Tell — current insertion specification (v1.0.1)
+# Pause & Tell — current insertion specification (v1.0.2)
 
 The owner requested replacing the normal continuous recorder with the validated insertion workflow on 2026-10-17. This section supersedes conflicting live-recording requirements in the historical v0.9.3 specification below. The insertion implementation was merged as v0.12.0; v1.0.0 retains the insertion engine and adds optional silent explanations and a clearer editing workflow; compatibility claims remain bounded by the evidence below.
 
@@ -21,7 +21,7 @@ The owner requested replacing the normal continuous recorder with the validated 
 ## Shared layout wording
 
 - The active insertion application uses “Fully local processing” as the English equivalent of its existing “完全ローカル処理” badge. The badge and footer are hidden at widths up to 820px and on coarse-pointer short screens; both remain visible on normal desktop viewports. Header title size/metrics remain fixed across Japanese and English switching, including mobile text autosizing protection.
-- The historical live-recorder template is not the build entry and is unchanged. v1.0.1 is a patch release; no dependency, codec, permission, or privacy boundary changes.
+- The historical live-recorder template is not the build entry and is unchanged. v1.0.2 is a patch release; no dependency, codec, permission, or privacy boundary changes.
 
 ## Evidence and release boundary
 
@@ -404,3 +404,7 @@ Retained for traceability only. Conflicting workflow, build source and default a
 - Copy only the public app name, version, build time, variant and source revision when available. If clipboard access fails, offer the same text for manual copying. Never read the clipboard or include file paths or user input in this operation.
 - Test both languages with a keyboard, a narrow viewport and a clean offline browser. Verify the last line of the license is reachable, Escape closes Help and keyboard focus returns to the trigger.
 - Keep `src/app-info.json` aligned with `LICENSE`, the repository configuration and the actual distributed components. The builder reads these files locally through `scripts/expand-app-info.ps1`. Review the original attribution, license, notice, applicable source and distribution terms before changing a component or its recorded digest. Bundled text hashes use UTF-8 without BOM, trimmed and with LF line endings.
+
+## v1.0.2 — Interaction requirements
+
+Explain how to replace an empty video. Offer a silent explanation or a permission retry when the microphone is blocked, keeping the current video and notes.

@@ -1,3 +1,9 @@
+
+
+## 1.0.2 - 2026-12-26
+
+- Explain how to replace an empty video. Offer a silent explanation or a permission retry when the microphone is blocked, keeping the current video and notes.
+
 ## 1.0.1 — phone file picker and fixes (2026-11-13)
 
 - Add a mobile-only Files picker without an accept filter, retaining the existing video picker and the same source validation and replacement confirmation. Reject clearly non-video files before any replacement warning.
