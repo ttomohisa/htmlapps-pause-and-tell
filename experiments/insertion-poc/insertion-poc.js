@@ -56,7 +56,18 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   const l = (ja, en) => lang === 'ja' ? ja : en;
   const fmt = seconds => (Number.isFinite(seconds) ? seconds.toFixed(1) + 's' : '—');
 
+  function clearError() {
+    delete errorNode.dataset.ja;
+    delete errorNode.dataset.en;
+    delete errorNode.dataset.kind;
+    errorNode.textContent='';
+  }
+  function explainError(kind,ja,en) {
+    Object.assign(errorNode.dataset,{kind,ja,en});
+    errorNode.textContent=l(ja,en);
+  }
   function showError(error) {
+    clearError();
     const message = error instanceof Error ? error.message : String(error);
     errorNode.textContent = l('処理に失敗しました: ', 'Failed: ') + message;
     console.error(error);
@@ -416,7 +427,11 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     // The unrestricted phone picker can return a photo/document. Reject known
     // non-video MIME types and impossible sizes before asking to discard notes.
     // Unknown/octet-stream types still receive the normal codec inspection.
-    if(file.size===0 || file.size>MAX_SOURCE_BYTES){
+    if(file.size===0){
+      explainError('empty','空の動画は読み込めません。別の動画を選択してください。','This video file is empty. Choose another video.');
+      return;
+    }
+    if(file.size>MAX_SOURCE_BYTES){
       showError(new Error(l('動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.')));
       return;
     }
@@ -428,7 +443,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       '元動画を変更すると、現在の説明区間と未検証の回収音声はすべて削除されます。変更しますか？',
       'Changing the source video will discard all recorded explanations and recovered audio. Continue?'
     ),l('変更する','Change video'),l('変更しない','Keep current video'))) return;
-    errorNode.textContent = '';
+    clearError();
     const token = ++uploadGeneration;
     setBusy(true);
     let input = null;
@@ -437,7 +452,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     const oldTime=sourceVideo.currentTime;
     const oldGeometry={width:canvas.width,height:canvas.height};
     try {
-      if (file.size === 0 || file.size > MAX_SOURCE_BYTES) throw new Error(l('動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.'));
+      if (file.size > MAX_SOURCE_BYTES) throw new Error(l('動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.'));
       input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
       const track = await input.getPrimaryVideoTrack();
       if (!track) throw new Error(l('映像トラックがありません。','Source has no video track.'));
@@ -722,7 +737,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   async function beginExplanation(replacing=null) {
     if(!state.file||state.busy||state.session||(!$('silentNote').checked&&!state.capabilities?.record)||!state.capabilities?.encode) return;
     if(replacing && !state.notes.includes(replacing))return;
-    errorNode.textContent='';
+    clearError();
     // Prevent existing narration/output previews from feeding the microphone.
     // Pause without rewinding; failure/cancellation must not auto-resume sound.
     $('notePlayer').pause();playback.pause();
@@ -761,7 +776,22 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       const silent=$('silentNote').checked;
       const type=silent ? null : recordingType();
       if(!silent&&!type) throw new Error(l('対応する録音形式がありません。','No supported narration recording format.'));
-      if(!silent)mic=await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true }, video:false });
+      if(!silent){
+        try {
+          mic=await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true }, video:false });
+        } catch(error) {
+          if(['NotAllowedError','SecurityError'].includes(error?.name)) {
+            explainError('microphone',
+              'マイクの利用が許可されていません。ブラウザでマイクを許可するか、「音声を録音しない」を選んで説明を追加してください。',
+              'Microphone access was denied. Allow it in your browser or select “Do not record audio” and add the explanation again.');
+          } else {
+            explainError('microphone',
+              'マイクを開始できません。接続や他のアプリでの使用を確認するか、「音声を録音しない」を選んでください。',
+              'The microphone is unavailable. Check its connection and other apps, or select “Do not record audio”.');
+          }
+          return;
+        }
+      }
       if(document.hidden) throw new Error(l('画面に戻ってから録音を開始してください。','Return to this page before starting recording.'));
       const recorder=silent ? null : new MediaRecorder(mic,{mimeType:type});
       const chunks=[];
@@ -909,7 +939,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       updatePosition();setBusy(false);
     }
   }
-  $('silentNote').addEventListener('change',()=>{renderCapabilities();setBusy(state.busy);});
+  $('silentNote').addEventListener('change',()=>{if($('silentNote').checked&&errorNode.dataset.kind==='microphone')clearError();renderCapabilities();setBusy(state.busy);});
   $('startNote').addEventListener('click',()=>void beginExplanation());
   $('finishNote').addEventListener('click',()=>void endExplanation());
   $('rerecord').addEventListener('click',()=>void beginExplanation(state.note));
@@ -937,7 +967,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   async function exportVideo() {
     if(!state.notes.length||state.busy||state.session||!state.file||!state.capabilities?.encode)return;
     const profile=exportFormat($('exportFormat').value);
-    errorNode.textContent='';
+    clearError();
     exportTask={cancelled:false};
     $('cancelExport').hidden=false;
     $('cancelExport').disabled=false;
@@ -1254,7 +1284,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     clearResult();
     for(const k of ['sourceUrl','noteUrl'])releaseUrl(k);
   });
-  translate();setBusy(false);void inspectCapabilities();
+  // Probe the selected video's actual dimensions only after it loads.
+  translate();setBusy(false);
 })();
 
 // Only public build metadata belongs on the clipboard.
