@@ -1284,7 +1284,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     clearResult();
     for(const k of ['sourceUrl','noteUrl'])releaseUrl(k);
   });
-  translate();setBusy(false);void inspectCapabilities();
+  // Probe the selected video's actual dimensions only after it loads.
+  translate();setBusy(false);
 })();
 
 // Only public build metadata belongs on the clipboard.
