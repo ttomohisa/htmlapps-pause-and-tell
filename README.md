@@ -141,3 +141,7 @@ In Help, open **About this app** for the version, UTC build time, full app licen
 ## v1.0.2
 
 Explain how to replace an empty video. Offer a silent explanation or a permission retry when the microphone is blocked, keeping the current video and notes.
+
+## v1.0.3
+
+The list of added explanations now has a name for assistive technology.

@@ -1,4 +1,4 @@
-# Pause & Tell — current insertion specification (v1.0.2)
+# Pause & Tell — current insertion specification (v1.0.3)
 
 The owner requested replacing the normal continuous recorder with the validated insertion workflow on 2026-10-17. This section supersedes conflicting live-recording requirements in the historical v0.9.3 specification below. The insertion implementation was merged as v0.12.0; v1.0.0 retains the insertion engine and adds optional silent explanations and a clearer editing workflow; compatibility claims remain bounded by the evidence below.
 
@@ -408,3 +408,7 @@ Retained for traceability only. Conflicting workflow, build source and default a
 ## v1.0.2 — Interaction requirements
 
 Explain how to replace an empty video. Offer a silent explanation or a permission retry when the microphone is blocked, keeping the current video and notes.
+
+## v1.0.3 — Interaction requirements
+
+The list of added explanations now has a name for assistive technology.

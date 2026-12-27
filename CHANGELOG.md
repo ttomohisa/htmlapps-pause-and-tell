@@ -1,5 +1,9 @@
 
 
+## 1.0.3 - 2026-12-27
+
+- The list of added explanations now has a name for assistive technology.
+
 ## 1.0.2 - 2026-12-26
 
 - Explain how to replace an empty video. Offer a silent explanation or a permission retry when the microphone is blocked, keeping the current video and notes.
