@@ -799,8 +799,8 @@
       <p id="durationBudget" class="note" aria-live="polite" hidden></p>
 
       <p class="pt-mic-note" data-ja="説明を開始してから終了するまでの時間が差し込まれます。無音を選ぶとマイクは使いません。" data-en="The time between starting and finishing is inserted into the video. Silent explanations do not use the microphone.">説明を開始してから終了するまでの時間が差し込まれます。無音を選ぶとマイクは使いません。</p>
-</div><aside class="pt-explanations" id="notePanel">
-<h2 data-ja="追加した説明" data-en="Your explanations">追加した説明</h2>
+</div><div role="group" class="pt-explanations" id="notePanel" aria-labelledby="notesGroupTitle">
+<h2 data-ja="追加した説明" data-en="Your explanations" id="notesGroupTitle">追加した説明</h2>
 <p id="noteSummary" class="muted"></p><p id="emptyNotes" class="muted" data-ja="動画の位置を選び、説明を追加してください。追加した説明を選ぶと、その位置と描き込みを確認できます。" data-en="Choose a video position and add an explanation. Select an explanation here to see its position and drawings.">動画の位置を選び、説明を追加してください。追加した説明を選ぶと、その位置と描き込みを確認できます。</p>
 <div id="noteList" class="note-list" role="group" aria-label="Recorded explanation segments"></div>
 <div id="selectedExplanation" hidden><h3 id="selectedTitle"></h3><p class="muted pt-review-help" data-ja="選択した説明を作り直せます。途中でやめても元の説明は残ります。" data-en="Redo a selected explanation. Cancelling keeps the original.">選択した説明を作り直せます。途中でやめても元の説明は残ります。</p>
@@ -810,7 +810,7 @@
 <button class="button" id="rerecord" data-ja="選択した説明を作り直す" data-en="Redo selected explanation">選択した説明を作り直す</button>
 <button class="icon-button" id="discard" type="button" aria-label="選択した説明を削除" data-ja-aria-label="選択した説明を削除" data-en-aria-label="Delete selected explanation" title="選択した説明を削除" data-ja-title="選択した説明を削除" data-en-title="Delete selected explanation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
 </div>
-</div></aside></div><div class="pt-export-bar"><div id="formatDestination">      <div id="formatSettings">
+</div></div></div><div class="pt-export-bar"><div id="formatDestination">      <div id="formatSettings">
       <div class="pt-format-row">
         <label for="exportFormat" data-ja="書き出し形式" data-en="Export format">書き出し形式</label>
         <select id="exportFormat"><option value="webm" selected>WebM VP8/Opus</option><option value="mp4" data-ja="MP4 AVC/AAC（実験）" data-en="MP4 AVC/AAC (experimental)">MP4 AVC/AAC（実験）</option></select>
