@@ -358,6 +358,8 @@
     .pt-skip-link { position:fixed; z-index:99; left:12px; top:-90px; padding:11px 16px;
       border-radius:9px; background:var(--accent); color:#fff; font-weight:700; }
     .pt-skip-link:focus { top:12px; outline:3px solid var(--focus); outline-offset:2px; }
+    .pt-error:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    #drawCanvas, #drawingPanel button, .pt-transport button, #rerecord { scroll-margin-top: calc(var(--header-height) + 10px); }
     #drawCanvas:focus-visible { outline:3px solid #fff; outline-offset:-5px;
       box-shadow:inset 0 0 0 7px #16624f; }
     .pt-keyboard-cursor { position:absolute; z-index:5; width:28px; height:28px; border-radius:50%;
@@ -486,7 +488,7 @@
     }
     .pt-file-hint { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
     .pt-file-details { margin: 12px 0 0; font-size: 13px; overflow-wrap: anywhere; }
-    .pt-error { margin: 14px 0 0; padding: 11px 14px; border-radius: 9px; border: 1px solid #f2c2bd; color: #8d211b; background: #fff4f2; }
+    .pt-error { scroll-margin-top: calc(var(--header-height) + 12px); margin: 0 0 14px; padding: 11px 14px; border-radius: 9px; border: 1px solid #f2c2bd; color: #8d211b; background: #fff4f2; }
     .pt-stage-wrap { margin-top: 18px; padding: 12px; border-radius: 14px; background: #172321; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .pt-stage { position: relative; display: flex; justify-content: center; align-items: center; max-width: 100%; max-height: 62dvh; }
     .pt-stage canvas { display: block; max-width: 100%; max-height: min(60dvh, 580px); width: auto; height: auto; background: #101514; border-radius: 4px; }
@@ -716,7 +718,7 @@
         </div>
         <div class="brand-copy">
           <h1 class="brand-name"><span id="brandName">Pause &amp; Tell</span></h1>
-          <p class="brand-meta" data-ja="動画を止めて話す · 端末内で録画" data-en="Pause and explain · Record on your device">動画を止めて話す · 端末内で録画</p>
+          <p class="brand-meta" data-ja="動画に声や描き込みを追加" data-en="Add voice and drawings to a video">動画に声や描き込みを追加</p>
         </div>
       </div>
       <div class="header-actions" data-bk-actions>
@@ -740,12 +742,13 @@
       </div>
     </section>
     <!-- APP:BEGIN Pause & Tell insertion workflow. -->
+    <p id="error" class="pt-error alert" tabindex="-1" role="alert" aria-live="assertive"></p>
     <section class="panel shell pt-panel" id="sourcePanel" aria-labelledby="sourceTitle">
       <h2 id="sourceTitle" data-ja="説明したい動画を選ぶ" data-en="Choose the video you want to explain">説明したい動画を選ぶ</h2>
       <p class="pt-muted" data-ja="まず、説明を加えたい動画を選んでください。" data-en="First, choose the video you want to explain.">まず、説明を加えたい動画を選んでください。</p>
       <div class="pt-drop" id="sourceDropZone">
         <div class="pt-file-actions">
-          <label class="pt-file-label"><span class="pt-choose-video" data-ja="動画を選ぶ" data-en="Choose a video">動画を選ぶ</span><span class="pt-change-video" data-ja="動画を変更" data-en="Change video">動画を変更</span><input type="file" id="sourceFile" accept="video/*,.mp4,.webm,.mov" aria-label="動画を選ぶ" data-ja-aria-label="動画を選ぶ" data-en-aria-label="Choose a video"></label>
+          <label class="pt-file-label"><span class="pt-choose-video" data-ja="動画を選ぶ" data-en="Choose a video">動画を選ぶ</span><span class="pt-change-video" data-ja="動画を変更" data-en="Change video">動画を変更</span><input type="file" id="sourceFile" accept="video/*,.mp4,.webm,.mov"></label>
           <button type="button" id="sourceFallbackButton" class="pt-file-fallback"><span class="pt-choose-video" data-ja="ファイルから選択" data-en="Choose from files">ファイルから選択</span><span class="pt-change-video" data-ja="ファイルから変更" data-en="Change from files">ファイルから変更</span></button>
           <input type="file" id="sourceFallbackFile" hidden>
         </div>
@@ -756,7 +759,7 @@
       <div class="pt-control-head"><h2 id="editorTitle" data-ja="動画を編集" data-en="Edit your video">動画を編集</h2></div><div class="pt-workspace"><div class="pt-preview-editor">
       <p class="muted pt-current-file" id="sourceInfo"></p>
       <div class="pt-stage-wrap">
-        <div class="stage pt-stage"><video id="sourceVideo" playsinline preload="auto"></video><canvas id="drawCanvas" hidden tabindex="-1" aria-describedby="keyboardDrawHelp" aria-label="Drawing on video"></canvas><span id="keyboardCursor" class="keyboard-cursor pt-keyboard-cursor" aria-hidden="true" hidden></span></div>
+        <div class="stage pt-stage"><video id="sourceVideo" playsinline preload="auto"></video><canvas id="drawCanvas" hidden tabindex="-1" aria-describedby="keyboardDrawHelp" aria-label="動画上の描画" data-ja-aria-label="動画上の描画" data-en-aria-label="Drawing on video"></canvas><span id="keyboardCursor" class="keyboard-cursor pt-keyboard-cursor" aria-hidden="true" hidden></span></div>
       </div>
       <label class="seek pt-seek"><span data-ja="位置" data-en="Position">位置</span><input id="seek" type="range" min="0" max="1000" value="0"><output id="position">0.0s</output></label>
       <section id="drawingPanel" class="pt-draw-panel drawing-tools" hidden aria-labelledby="ptDrawTitle">
@@ -783,7 +786,7 @@
           </div>
         </div>
         <p class="pt-draw-help" data-ja="元に戻す・消す操作は、その時点以降に反映されます。" data-en="Undo and Clear apply from that moment onward.">元に戻す・消す操作は、その時点以降に反映されます。</p>
-        <p id="keyboardDrawHelp" class="pt-keyboard-hint" data-ja="説明の作成中に描けます。キーボードでは「指差し」を選び、動画にTabで移動。矢印キーで位置を動かし、EnterまたはSpaceで印を置けます（Shift＋矢印で微調整）。元に戻す・消す操作は、その時点以降に反映されます。" data-en="Draw while creating an explanation. For keyboard Point, Tab to the video, move with arrow keys, then press Enter or Space (Shift + arrow for fine adjustments). Undo and Clear apply from that moment onward.">説明の作成中に描けます。キーボードでは「指差し」を選び、動画にTabで移動。矢印キーで位置を動かし、EnterまたはSpaceで印を置けます（Shift＋矢印で微調整）。元に戻す・消す操作は、その時点以降に反映されます。</p>
+        <p id="keyboardDrawHelp" class="pt-keyboard-hint" data-ja="説明の作成中に「指差し」を Enter または Space で選ぶと、動画に移動します。矢印キーで位置を動かし、Shift＋矢印で微調整し、Enter または Space で印を置きます。Tab を何度か押すと「説明を終了」に進みます。" data-en="While adding an explanation, activate Point with Enter or Space to focus the video. Move with the arrow keys, use Shift + arrow for fine adjustments and press Enter or Space to place a mark. Tab through the controls to “Finish explanation”.">説明の作成中に「指差し」を Enter または Space で選ぶと、動画に移動します。矢印キーで位置を動かし、Shift＋矢印で微調整し、Enter または Space で印を置きます。Tab を何度か押すと「説明を終了」に進みます。</p>
         <p id="drawingAnnouncement" class="sr-only" role="status" aria-live="polite"></p>
       </section>
       <label class="pt-silent-choice" id="silentChoice"><input type="checkbox" id="silentNote"><span data-ja="音声を録音しない" data-en="Do not record audio">音声を録音しない</span></label>
@@ -802,10 +805,10 @@
 </div><div role="group" class="pt-explanations" id="notePanel" aria-labelledby="notesGroupTitle">
 <h2 data-ja="追加した説明" data-en="Your explanations" id="notesGroupTitle">追加した説明</h2>
 <p id="noteSummary" class="muted"></p><p id="emptyNotes" class="muted" data-ja="動画の位置を選び、説明を追加してください。追加した説明を選ぶと、その位置と描き込みを確認できます。" data-en="Choose a video position and add an explanation. Select an explanation here to see its position and drawings.">動画の位置を選び、説明を追加してください。追加した説明を選ぶと、その位置と描き込みを確認できます。</p>
-<div id="noteList" class="note-list" role="group" aria-label="Recorded explanation segments"></div>
+<div id="noteList" class="note-list" role="group" aria-label="追加した説明の一覧" data-ja-aria-label="追加した説明の一覧" data-en-aria-label="Recorded explanation segments"></div>
 <div id="selectedExplanation" hidden><h3 id="selectedTitle"></h3><p class="muted pt-review-help" data-ja="選択した説明を作り直せます。途中でやめても元の説明は残ります。" data-en="Redo a selected explanation. Cancelling keeps the original.">選択した説明を作り直せます。途中でやめても元の説明は残ります。</p>
 <p id="silentNotePreview" class="muted" hidden data-ja="無音の説明です。動画上で最後の描き込みを確認できます。" data-en="Silent explanation. The video shows its final drawing.">無音の説明です。動画上で最後の描き込みを確認できます。</p>
-<audio id="notePlayer" controls style="width:100%" aria-label="Recorded narration"></audio>
+<audio id="notePlayer" controls style="width:100%" aria-label="録音した説明音声" data-ja-aria-label="録音した説明音声" data-en-aria-label="Recorded narration"></audio>
 <div class="row pt-controls">
 <button class="button" id="rerecord" data-ja="選択した説明を作り直す" data-en="Redo selected explanation">選択した説明を作り直す</button>
 <button class="icon-button" id="discard" type="button" aria-label="選択した説明を削除" data-ja-aria-label="選択した説明を削除" data-en-aria-label="Delete selected explanation" title="選択した説明を削除" data-ja-title="選択した説明を削除" data-en-title="Delete selected explanation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
@@ -813,7 +816,8 @@
 </div></div></div><div class="pt-export-bar"><div id="formatDestination">      <div id="formatSettings">
       <div class="pt-format-row">
         <label for="exportFormat" data-ja="書き出し形式" data-en="Export format">書き出し形式</label>
-        <select id="exportFormat"><option value="webm" selected>WebM VP8/Opus</option><option value="mp4" data-ja="MP4 AVC/AAC（実験）" data-en="MP4 AVC/AAC (experimental)">MP4 AVC/AAC（実験）</option></select>
+        <select id="exportFormat"><option value="webm" selected data-ja="WebM VP8/Opus" data-en="WebM VP8/Opus">WebM VP8/Opus</option><option value="mp4" data-ja="MP4 AVC/AAC（実験）" data-en="MP4 AVC/AAC (experimental)">MP4 AVC/AAC（実験）</option></select>
+        <span id="outputSize" class="muted"></span>
       </div>
 
       <p id="capabilities" class="muted" aria-live="polite"></p>
@@ -841,7 +845,6 @@
 <p id="saveStatus" class="muted" aria-live="polite"></p>
 <p class="muted" id="resultInfo"></p>
 </section>
-    <p id="error" class="pt-error alert" role="alert" aria-live="assertive"></p>
     <p class="pt-session-note" data-ja="追加した説明はページの再読み込み・終了で失われます。必要な完成動画を先に保存してください。" data-en="Reloading or closing this page loses your explanations. Save any completed video you need first.">追加した説明はページの再読み込み・終了で失われます。必要な完成動画を先に保存してください。</p>
     <!-- APP:END -->
   </main>
@@ -862,23 +865,25 @@
       <h3 data-ja="使い方" data-en="How to use">使い方</h3>
       <ol>
         <li data-ja="5分以内・250MiB以内の再生できる動画を選びます。スマートフォンでは「ファイルから選択」も使えます。元動画のファイルは変更しません。" data-en="Choose a playable video up to 5 minutes and 250 MiB. On phones, you can also use Choose from files. Your original file is unchanged.">5分以内・250MiB以内の再生できる動画を選びます。スマートフォンでは「ファイルから選択」も使えます。元動画のファイルは変更しません。</li>
-        <li data-ja="元動画を再生するか位置を動かして、「この位置に説明を追加」を押します。マイクを許可すると、その画面を止めたまま説明を録音できます。" data-en="Play or seek through the source and choose Add explanation here. Allow the microphone to record your explanation over the frozen frame.">元動画を再生するか位置を動かして、「この位置に説明を追加」を押します。マイクを許可すると、その画面を止めたまま説明を録音できます。</li>
+        <li data-ja="「位置」で場面を選びます。無音で描くには「音声を録音しない」にチェックしてから「この位置に説明を追加」を押します。声を入れる場合だけマイクを許可します。" data-en="Choose a frame with Position. To draw without a microphone, check “Do not record audio” before choosing “Add explanation here”. Allow microphone access only if you want to narrate.">「位置」で場面を選びます。無音で描くには「音声を録音しない」にチェックしてから「この位置に説明を追加」を押します。声を入れる場合だけマイクを許可します。</li>
         <li data-ja="指差し・丸・矢印・ペンと3色で描き込みます。元に戻す・やり直す・消す操作は、その時点以降の説明映像に反映されます。" data-en="Use Point, Circle, Arrow or Pen with three colors. Undo, Redo and Clear affect the explanation from that moment onward.">指差し・丸・矢印・ペンと3色で描き込みます。元に戻す・やり直す・消す操作は、その時点以降の説明映像に反映されます。</li>
-        <li data-ja="「説明を終了」で音声を確認し、別の位置にも追加できます。説明を選んで削除・録り直しもできます。" data-en="Finish the explanation, check its audio, and add more at other positions. Select an explanation to delete or rerecord it.">「説明を終了」で音声を確認し、別の位置にも追加できます。説明を選んで削除・録り直しもできます。</li>
-        <li data-ja="「動画を作成」で元動画の全区間と説明を合成します。元音声は説明の前後に保持し、説明中は停止します。" data-en="Compose the video to keep every original source interval and insert the explanations. Source audio remains before and after each explanation and pauses during it.">「動画を作成」で元動画の全区間と説明を合成します。元音声は説明の前後に保持し、説明中は停止します。</li>
+        <li data-ja="「説明を終了」を押します。一覧で説明を選ぶと描き込みを確認でき、声を入れた場合は音声も聞けます。別の場面への追加、作り直し、削除もできます。" data-en="Choose “Finish explanation”. Select the explanation to review the drawing and listen if you recorded audio. Add another explanation, redo one or delete it.">「説明を終了」を押します。一覧で説明を選ぶと描き込みを確認でき、声を入れた場合は音声も聞けます。別の場面への追加、作り直し、削除もできます。</li>
+        <li data-ja="書き出し形式と出力サイズを確認し、「動画を作成」を押します。元動画は全区間が残り、音声は説明中だけ停止します。" data-en="Check the export format and output size, then choose “Create video”. The entire source video is included. Its soundtrack pauses during each explanation and resumes afterward.">書き出し形式と出力サイズを確認し、「動画を作成」を押します。元動画は全区間が残り、音声は説明中だけ停止します。</li>
         <li data-ja="完成動画を再生して確認し、保存名を付けて保存します。対応端末では共有も選べます。保存先で実際のファイルを再生して確認してください。" data-en="Play and check the completed video, edit its filename, and save it. Sharing is available on supported devices. Verify the actual file in its saved location.">完成動画を再生して確認し、保存名を付けて保存します。対応端末では共有も選べます。保存先で実際のファイルを再生して確認してください。</li>
       </ol>
-      <p data-ja="「音声を録音しない」を選ぶと、マイクなしで描き込みだけの説明を作れます。開始から「説明を終了」までの実時間が無音で差し込まれます。説明中は元動画の音声も停止し、説明の後に再開します。作り直す時もこのチェックで音声の有無を選べます。" data-en="Choose Do not record audio to draw without a microphone. The elapsed time from Start to Finish explanation is inserted as silence. Source audio pauses during the explanation and resumes afterward. You can also change this choice when redoing an explanation.">「音声を録音しない」を選ぶと、マイクなしで描き込みだけの説明を作れます。開始から「説明を終了」までの実時間が無音で差し込まれます。説明中は元動画の音声も停止し、説明の後に再開します。作り直す時もこのチェックで音声の有無を選べます。</p>
-      <h3 data-ja="録り直し・中断・保存" data-en="Rerecording, interruptions and saving">録り直し・中断・保存</h3>
+      <p data-ja="無音の説明では「この位置に説明を追加」から「説明を終了」までの時間が差し込まれます。0.15秒を超えてから終了してください。作り直すときも音声の有無を選べます。" data-en="A silent explanation lasts from “Add explanation here” until “Finish explanation”. The explanation must last more than 0.15 seconds. You can change the audio choice when redoing it.">無音の説明では「この位置に説明を追加」から「説明を終了」までの時間が差し込まれます。0.15秒を超えてから終了してください。作り直すときも音声の有無を選べます。</p>
+      <h3 data-ja="作り直し・中断・保存" data-en="Redoing explanations, interruptions and saving">作り直し・中断・保存</h3>
+      <p data-ja="新しい動画を読み込めた場合にだけ、今の説明を削除してよいか尋ねます。読み込めなかった場合や「変更しない」を選んだ場合は、元動画、説明と描き込み、完成動画が残ります。" data-en="When you change videos, the app checks the new video before asking to discard your explanations. If loading fails or you choose “Keep current video”, your source, explanations, drawings and finished video stay available.">新しい動画を読み込めた場合にだけ、今の説明を削除してよいか尋ねます。読み込めなかった場合や「変更しない」を選んだ場合は、元動画、説明と描き込み、完成動画が残ります。</p>
       <p class="muted" data-ja="作り直しは同じ位置で行います。新しい説明が完成した時だけ元の説明を置換します。失敗や取消では元の説明を保持します。置換後は動画を作成し直してください。" data-en="Redo at the same insertion position. The original is replaced only after the new explanation is completed; failure or cancellation keeps it. Compose the video again after replacement.">作り直しは同じ位置で行います。新しい説明が完成した時だけ元の説明を置換します。失敗や取消では元の説明を保持します。置換後は動画を作成し直してください。</p>
-      <p class="muted" data-ja="書き出しに失敗したら、前回の完成動画を先に保存してください。このページを開いたまま端末の空き容量を確認し、再試行できます。追加した説明はページの再読み込み・終了で失われます。サイトデータを削除しないでください。" data-en="If export fails, save the previous successful output first. Keep this page open, check available device storage and retry. Reloading or closing the page loses narration. Do not clear site data.">書き出しに失敗したら、前回の完成動画を先に保存してください。このページを開いたまま端末の空き容量を確認し、再試行できます。追加した説明はページの再読み込み・終了で失われます。サイトデータを削除しないでください。</p>
+      <p class="muted" data-ja="書き出しに失敗したら、前回の完成動画があれば先に保存してください。このページを開いたまま端末の空き容量を確認し、再試行できます。追加した説明はページの再読み込み・終了で失われます。サイトデータを削除しないでください。" data-en="If export fails, save any previous video first. Keep this page open, check available storage and retry. Reloading or closing the page loses your explanations. Do not clear site data.">書き出しに失敗したら、前回の完成動画があれば先に保存してください。このページを開いたまま端末の空き容量を確認し、再試行できます。追加した説明はページの再読み込み・終了で失われます。サイトデータを削除しないでください。</p>
       <p data-ja="録音中に画面ロック・タブ移動・着信・OSの終了が起きると中断する場合があります。回収音声は未完成・未検証で、完成した説明とは区別して表示します。自動保存やプロジェクト復元はありません。" data-en="Screen locking, tab changes, calls or OS termination may interrupt recording. Recovered audio is incomplete and unverified, and is shown separately from completed explanations. There is no autosave or project recovery.">録音中に画面ロック・タブ移動・着信・OSの終了が起きると中断する場合があります。回収音声は未完成・未検証で、完成した説明とは区別して表示します。自動保存やプロジェクト復元はありません。</p>
       <h3 data-ja="プライバシーと試験上限" data-en="Privacy and experimental limits">プライバシーと試験上限</h3>
-      <p class="muted" data-ja="差し込み方式の動画エディターです。元動画は変更しません。上限は元動画5分・250MiB、説明1区間2分、完成10分ですが、長時間の処理成功を保証するものではありません。説明の収録中には元動画全編を録画しません。書き出し時に元映像をデコード・再エンコードするため、無劣化保存ではありません。ファイルと音声はブラウザ内で処理します。対応環境では書き出し時に端末内の一時ファイルを作成し、通常の終了・破棄時に削除します。異常終了では残る場合があります。外部送信はありません。" data-en="Insertion video editor. The source file is unchanged. Trial upper bounds: 5-minute source, 250 MiB input, 2-minute narration per clip and 10-minute output. Device support is not guaranteed. Only narration and drawing events are captured, not the whole source. Export decodes and re-encodes source frames (not lossless). Data stays in the browser and is not uploaded. Compatible devices use a local temporary file for export and remove it on normal cleanup; a crash may leave the temporary file.">差し込み方式の動画エディターです。元動画は変更しません。上限は元動画5分・250MiB、説明1区間2分、完成10分ですが、長時間の処理成功を保証するものではありません。説明の収録中には元動画全編を録画しません。書き出し時に元映像をデコード・再エンコードするため、無劣化保存ではありません。ファイルと音声はブラウザ内で処理します。対応環境では書き出し時に端末内の一時ファイルを作成し、通常の終了・破棄時に削除します。異常終了では残る場合があります。外部送信はありません。</p>
+      <p class="muted" data-ja="差し込み方式の動画エディターです。元動画は変更しません。上限は元動画5分・250MiB、説明1区間2分、完成10分ですが、長時間の処理成功を保証するものではありません。説明の収録中には元動画全編を録画しません。書き出し時に元映像をデコード・再エンコードするため、無劣化保存ではありません。ファイルと音声はブラウザ内で処理します。対応環境では書き出し時に端末内の一時ファイルを作成し、通常の終了・破棄時に削除します。異常終了では残る場合があります。外部送信はありません。" data-en="Insertion video editor. The source file is unchanged. Trial upper bounds: 5-minute source, 250 MiB input, 2 minutes per explanation and 10-minute output. Device support is not guaranteed. Only narration and drawing events are captured, not the whole source. Export decodes and re-encodes source frames (not lossless). Data stays in the browser and is not uploaded. Compatible devices use a local temporary file for export and remove it on normal cleanup; a crash may leave the temporary file.">差し込み方式の動画エディターです。元動画は変更しません。上限は元動画5分・250MiB、説明1区間2分、完成10分ですが、長時間の処理成功を保証するものではありません。説明の収録中には元動画全編を録画しません。書き出し時に元映像をデコード・再エンコードするため、無劣化保存ではありません。ファイルと音声はブラウザ内で処理します。対応環境では書き出し時に端末内の一時ファイルを作成し、通常の終了・破棄時に削除します。異常終了では残る場合があります。外部送信はありません。</p>
+      <p data-ja="出力サイズは元動画の表示向きに合わせ、長辺1920・短辺1080ピクセルが上限です。大きい動画は縦横比を保って縮小し、小さい動画は拡大しません。幅と高さは偶数に切り下げます。" data-en="Output follows the displayed orientation, up to 1920 pixels on the long edge and 1080 on the short edge. Larger videos scale down proportionally. Smaller videos keep their size. Both dimensions round down to even pixels.">出力サイズは元動画の表示向きに合わせ、長辺1920・短辺1080ピクセルが上限です。大きい動画は縦横比を保って縮小し、小さい動画は拡大しません。幅と高さは偶数に切り下げます。</p>
       <p data-ja="WebM VP8/Opusが既定です。MP4 AVC/AACは補助の実験機能で、完成30秒までです。端末・ブラウザ・入力動画によって、読み込み・録音・書き出し・保存ができない場合があります。機能検出だけでは実機での成功を保証しません。" data-en="WebM VP8/Opus is the default. MP4 AVC/AAC is an auxiliary experimental format, limited to 30 seconds of completed output. Loading, recording, export and saving depend on the device, browser and input. Capability detection does not guarantee success on a device.">WebM VP8/Opusが既定です。MP4 AVC/AACは補助の実験機能で、完成30秒までです。端末・ブラウザ・入力動画によって、読み込み・録音・書き出し・保存ができない場合があります。機能検出だけでは実機での成功を保証しません。</p>
       <p class="dialog-note" data-ja="動画とマイク音声はブラウザ内で処理します。明示的に共有先を選ぶ場合は、その先へ完成動画が送られることがあります。" data-en="Video and microphone audio are processed in your browser. If you explicitly choose a sharing destination, the finished video may be sent there.">動画とマイク音声はブラウザ内で処理します。明示的に共有先を選ぶ場合は、その先へ完成動画が送られることがあります。</p>
       <h3 data-ja="キーボード操作" data-en="Keyboard controls">キーボード操作</h3>
-      <p data-ja="説明の作成中に描けます。キーボードでは「指差し」を選び、動画にTabで移動。矢印キーで位置を動かし、EnterまたはSpaceで印を置けます（Shift＋矢印で微調整）。元に戻す・消す操作は、その時点以降に反映されます。" data-en="Draw while creating an explanation. For keyboard Point, Tab to the video, move with arrow keys, then press Enter or Space (Shift + arrow for fine adjustments). Undo and Clear apply from that moment onward.">説明の作成中に描けます。キーボードでは「指差し」を選び、動画にTabで移動。矢印キーで位置を動かし、EnterまたはSpaceで印を置けます（Shift＋矢印で微調整）。元に戻す・消す操作は、その時点以降に反映されます。</p>
+      <p data-ja="説明の作成中に「指差し」を Enter または Space で選ぶと、動画に移動します。矢印キーで位置を動かし、Shift＋矢印で微調整し、Enter または Space で印を置きます。Tab を何度か押すと「説明を終了」に進みます。" data-en="While adding an explanation, activate Point with Enter or Space to focus the video. Move with the arrow keys, use Shift + arrow for fine adjustments and press Enter or Space to place a mark. Tab through the controls to “Finish explanation”.">説明の作成中に「指差し」を Enter または Space で選ぶと、動画に移動します。矢印キーで位置を動かし、Shift＋矢印で微調整し、Enter または Space で印を置きます。Tab を何度か押すと「説明を終了」に進みます。</p>
       <p data-ja="丸・矢印・ペンをなぞる操作はマウス・指・ペンが必要です。Tabで操作を選び、ヘルプは閉じるボタン・Esc・背景のクリックで閉じられます。" data-en="Drawing circles, arrows and pen strokes requires a mouse, finger or stylus. Use Tab to move between controls. Close help with its close button, Esc, or a click on the backdrop.">丸・矢印・ペンをなぞる操作はマウス・指・ペンが必要です。Tabで操作を選び、ヘルプは閉じるボタン・Esc・背景のクリックで閉じられます。</p>
       <h3 data-ja="外部ライブラリ" data-en="Third-party library">外部ライブラリ</h3>
       <details class="pt-license"><summary data-ja="外部ライブラリのライセンスとソース" data-en="Library license and source">外部ライブラリのライセンスとソース</summary><p>Mediabunny 1.61.5 · Copyright (c) 2026-present, Vanilagy and contributors · MPL-2.0.</p><p><a href="https://registry.npmjs.org/mediabunny/-/mediabunny-1.61.5.tgz" target="_blank" rel="noopener noreferrer" data-ja="この版のライブラリソースを取得（外部サイト）" data-en="Get this version's library source (external site)">この版のライブラリソースを取得（外部サイト）</a></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px">__MEDIABUNNY_LICENSE__</pre></details>
@@ -907,7 +912,7 @@
               <span data-bk-ja>バージョン情報をコピー</span><span data-bk-en>Copy version info</span>
             </button>
             <span role="status" aria-live="polite"></span>
-            <textarea data-bk-select hidden readonly rows="4" aria-label="Version info"></textarea>
+            <textarea data-bk-select hidden readonly rows="4" aria-label="バージョン情報" data-ja-aria-label="バージョン情報" data-en-aria-label="Version info"></textarea>
           </div>
         </div>
         <details class="bk-rights" data-bk-notices>

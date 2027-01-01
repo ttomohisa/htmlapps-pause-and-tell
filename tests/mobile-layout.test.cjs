@@ -16,7 +16,7 @@ test('existing compact-workflow footer hiding and release version are retained',
     assert.ok(footer.includes('v' + expected));
     assert.equal(about[1].replace(/^v/, ''), expected);
   }
- assert.equal(JSON.parse(fs.readFileSync(path.join(root,'app.config.json'),'utf8')).version,'1.0.3');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(root,'app.config.json'),'utf8')).version,'1.0.4');
 });
 
 test('the phone file picker enters the same source loading path',()=>{

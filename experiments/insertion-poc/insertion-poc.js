@@ -3,8 +3,8 @@ import {
   Output, WebMOutputFormat, Mp4OutputFormat, BufferTarget, StreamTarget, CanvasSource, AudioBufferSource, Quality, canEncodeVideo, canEncodeAudio
 } from 'mediabunny';
 import { buildTimeline, sourceSampleTime } from './timeline.js';
-import { exportFormat, resultFilename, compositionBudget } from './export-format.js';
-import { silentDuration, isExplanationActive } from './explanation-session.js';
+import { exportFormat, resultFilename, compositionBudget, outputDimensions } from './export-format.js';
+import { silentDuration, isExplanationActive, ExplanationTooShortError } from './explanation-session.js';
 import { TemporaryCleanup } from './temporary-cleanup.js';
 import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawingHistory, rememberDrawing, undoDrawing, redoDrawing, paintStrokes } from './drawing.js';
 
@@ -20,14 +20,14 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   const MAX_RAM_EXPORT_ESTIMATE = 96 * 1024 * 1024;
   let lang = 'ja';
   const state = {
-    file: null, input: null, track: null, duration: 0, exportSourceDuration: 0,
+    file: null, duration: 0, exportSourceDuration: 0,
     sourceUrl: null, noteUrl: null, resultUrl: null, resultTemp: null,
     note: null, notes: [], nextNoteId: 1, recorder: null, mic: null, chunks: [],
     startedAt: 0, drawing: false, pointerId: null, activeStroke: null, gestureHistory: null,
     events: [], ...createDrawing(), freeze: null, busy: false,
     session: null, recoveryBlobs: [], resultBlob: null, capabilities: null
   };
-  const sourceVideo = $('sourceVideo');
+  let sourceVideo = $('sourceVideo');
   const canvas = $('drawCanvas');
   const ctx = canvas.getContext('2d', { alpha: false });
   const playback = $('resultVideo');
@@ -42,41 +42,55 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   }
   const exportCancelled = new Error('Export cancelled');
   function checkExportCancelled() { if(exportTask?.cancelled) throw exportCancelled; }
-  function exportProgress(text) {
-    $('exportStatus').textContent=exportTask?.cancelled ? l('中止を待っています。一時ファイルの片付けが終わるまでお待ちください…','Stopping requested. Waiting for processing and temporary-file cleanup…') : text;
+  function exportProgress(ja,en) {
+    if(exportTask?.cancelled) setMessage('exportStatus','中止を待っています。一時ファイルの片付けが終わるまでお待ちください…','Stopping requested. Waiting for processing and temporary-file cleanup…');
+    else setMessage('exportStatus',ja,en);
   }
   $('cancelExport').addEventListener('click',()=>{
     if(!exportTask)return;
     exportTask.cancelled=true;
     $('cancelExport').disabled=true;
-    exportProgress('');
+    exportProgress();
   });
   let uploadGeneration = 0;
   let capabilityGeneration = 0;
   const l = (ja, en) => lang === 'ja' ? ja : en;
   const fmt = seconds => (Number.isFinite(seconds) ? seconds.toFixed(1) + 's' : '—');
 
-  function clearError() {
-    delete errorNode.dataset.ja;
-    delete errorNode.dataset.en;
-    delete errorNode.dataset.kind;
-    errorNode.textContent='';
-  }
-  function explainError(kind,ja,en) {
-    Object.assign(errorNode.dataset,{kind,ja,en});
-    errorNode.textContent=l(ja,en);
-  }
-  function showError(error) {
-    clearError();
-    const message = error instanceof Error ? error.message : String(error);
-    errorNode.textContent = l('処理に失敗しました: ', 'Failed: ') + message;
-    console.error(error);
-  }
-  function info(ja,en) {
-    const node=$('captureStatus');
-    node.dataset.ja=ja;node.dataset.en=en;
+  // Keep dynamic text in the same bilingual form as the template. Clearing
+  // both strings also prevents a language change from reviving a stale status.
+  function setMessage(id,ja='',en='') {
+    const node=$(id);
+    Object.assign(node.dataset,{ja,en});
     node.textContent=l(ja,en);
   }
+  function clearError() {
+    delete errorNode.dataset.kind;
+    setMessage('error');
+  }
+  function explainError(kind,ja,en) {
+    errorNode.dataset.kind=kind;
+    setMessage('error',ja,en);
+    errorNode.focus({preventScroll:true});
+    // Let the editor finish its layout and interrupt any in-flight smooth
+    // scroll. Leave the viewport alone if the user has already moved on.
+    requestAnimationFrame(()=>{
+      if(document.activeElement===errorNode) errorNode.scrollIntoView({block:'start',behavior:'instant'});
+    });
+  }
+  class EditorError extends Error {
+    constructor(ja,en) {
+      super(en);
+      this.ja=ja;
+      this.en=en;
+    }
+  }
+  // Browser and library exception messages are not localized instructions.
+  function showError(error,ja='操作を完了できませんでした。もう一度お試しください。',en='Could not complete this action. Please try again.') {
+    if(error instanceof EditorError) explainError('operation',error.ja,error.en);
+    else explainError('operation',ja,en);
+  }
+  function info(ja,en) { setMessage('captureStatus',ja,en); }
   function setBusy(value) {
     state.busy = value;
     $('sourceFile').disabled = value || Boolean(state.session);
@@ -111,10 +125,11 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     const budget=compositionBudget(state.exportSourceDuration,notes,$('exportFormat').value,FPS);
     const format=exportFormat($('exportFormat').value).extension.toUpperCase();
     const warnings=[];
-    if(remaining<=15) warnings.push(l('あと約'+Math.ceil(remaining)+'秒で録音を自動停止します。',
-      'Recording stops automatically in about '+Math.ceil(remaining)+' seconds.'));
-    if(budget.exceeded) warnings.push(l(format+'の完成尺上限を超えています。終了後に説明を短く録り直してください。',
-      format+' output limit exceeded. Rerecord shorter explanations after finishing.'));
+    if(remaining<=15) warnings.push(state.session.mode==='silent'
+      ? l('あと約'+Math.ceil(remaining)+'秒で説明を自動終了します。','This explanation ends in about '+Math.ceil(remaining)+' seconds.')
+      : l('あと約'+Math.ceil(remaining)+'秒で録音を自動停止します。','Recording stops automatically in about '+Math.ceil(remaining)+' seconds.'));
+    if(budget.exceeded) warnings.push(l(format+'の完成尺上限を超えています。終了後に説明を短く作り直してください。',
+      format+' output limit exceeded. Make the explanations shorter after finishing.'));
     else if(budget.remaining<=Math.min(15,budget.limit*.1)) warnings.push(l(format+'の完成尺上限まで約'+Math.ceil(budget.remaining)+'秒です。',
       'About '+Math.ceil(budget.remaining)+' seconds until the '+format+' output limit.'));
     $('recordingBudget').hidden=!warnings.length;
@@ -137,11 +152,11 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     const text=l('完成見込み '+fmt(budget.duration)+' / '+format+' 試験上限 '+fmt(budget.limit)+
       '。追加できる説明の目安 '+fmt(budget.remaining)+'。',
       'Estimated output from completed clips '+fmt(budget.duration)+' / '+format+' experimental limit '+fmt(budget.limit)+
-      '. Approximate narration room '+fmt(budget.remaining)+'.');
+      '. About '+fmt(budget.remaining)+' left for explanations.');
     const remedy=format==='MP4' ? l('対応していればWebMを選ぶか、元動画・説明を短くしてください。','Choose WebM if supported, or use a shorter source/explanations.') :
       l('元動画・説明を短くしてください。','Use a shorter source/explanations.');
     const warning=budget.exceeded ? l(' 上限を超えるため書き出せません。',' Export exceeds this limit. ')+remedy+
-      l('録音済みの説明と前回の保存結果は変更していません。',' Recorded clips and any previous result are unchanged.') :
+      l('追加した説明と前回の完成動画は変更していません。',' Explanations and any previous result are unchanged.') :
       l(' 処理成功の保証値ではありません。',' This is not a device performance guarantee.');
     $('durationBudget').textContent=text+warning;
     $('durationBudget').classList.toggle('alert',budget.exceeded);
@@ -263,8 +278,9 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     state.resultBlob=null;
     if(expired) void expired.directory.removeEntry(expired.name).catch(()=>{});
     $('result').hidden = true;
-    $('resultInfo').textContent = '';
-    $('saveStatus').textContent = '';
+    setMessage('resultInfo');
+    setMessage('saveStatus');
+    setMessage('exportStatus');
   }
   function resetNotes() {
     if (state.session) return;
@@ -284,8 +300,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     canvas.hidden=true;
     sourceVideo.hidden=false;
     updateSummary();
-    info('説明を追加する位置を選べます。', 'Choose a source position for narration.');
-    setBusy(false);
+    info('説明を追加する位置を選べます。', 'Choose where to add an explanation.');
   }
   let previewPlayback=false;
   function selectNote(note,preparedUrl=null) {
@@ -422,146 +437,131 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       host.append(row);
     }
   }
+  async function inspectSource(file) {
+    const input=new Input({source:new BlobSource(file),formats:ALL_FORMATS});
+    try {
+      const track=await input.getPrimaryVideoTrack();
+      if(!track) throw new EditorError('映像がありません。映像を含む動画を選んでください。','No video track found. Choose a file with video.');
+      const audio=await input.getPrimaryAudioTrack();
+      if(!await track.canDecode() || (audio && !await audio.canDecode())) {
+        throw new EditorError('このブラウザでは映像または音声を読み取れません。別の形式の動画を選んでください。',
+          'This browser cannot decode the video or soundtrack. Choose a different video format.');
+      }
+      const duration=await input.computeDuration();
+      const exportSourceDuration=await track.computeDuration();
+      if(![duration,exportSourceDuration].every(value=>Number.isFinite(value) && value>0)) {
+        throw new EditorError('動画の長さを確認できません。別の動画を選んでください。','Could not determine the video length. Choose another video.');
+      }
+      if(Math.max(duration,exportSourceDuration)>MAX_SOURCE_SECONDS) {
+        throw new EditorError('元動画は5分以内を選んでください。','Choose a video up to five minutes long.');
+      }
+      const width=await track.getDisplayWidth();
+      const height=await track.getDisplayHeight();
+      return {duration,exportSourceDuration,width,height,hasAudio:Boolean(audio),size:outputDimensions(width,height)};
+    } finally { input.dispose(); }
+  }
+  // Decode the first frame off-screen. A container and a codec capability
+  // check alone do not establish that the browser can display this file.
+  function loadFirstFrame(video,url) {
+    return new Promise((resolve,reject)=>{
+      const finish=error=>{
+        clearTimeout(timer);
+        video.onloadeddata=video.onerror=null;
+        if(error)reject(error);
+        else resolve();
+      };
+      const timer=setTimeout(()=>finish(new EditorError('映像の読み込みが時間切れになりました。短い動画で再試行してください。',
+        'Video loading timed out. Try a shorter video.')),15000);
+      video.onloadeddata=()=>finish(video.videoWidth && video.videoHeight ? null : new Error('No video frames'));
+      video.onerror=()=>finish(video.error || new Error('Video decode failed'));
+      video.src=url;
+      video.load();
+    });
+  }
+  function releaseVideo(video) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
   async function loadSource(file) {
-    if (!file || state.session || state.busy) return;
-    // The unrestricted phone picker can return a photo/document. Reject known
-    // non-video MIME types and impossible sizes before asking to discard notes.
-    // Unknown/octet-stream types still receive the normal codec inspection.
-    if(file.size===0){
+    if(!file || state.session || state.busy || pendingConfirmation)return;
+    // Unknown MIME types from the unrestricted phone picker still get inspected.
+    if(file.size===0) {
       explainError('empty','空の動画は読み込めません。別の動画を選択してください。','This video file is empty. Choose another video.');
       return;
     }
-    if(file.size>MAX_SOURCE_BYTES){
-      showError(new Error(l('動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.')));
+    if(file.size>MAX_SOURCE_BYTES) {
+      explainError('size','動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.');
       return;
     }
-    if(/^(image|audio|text)\//.test(file.type)||/^application\/(pdf|json|zip)(?:$|[;+])/.test(file.type)){
-      showError(new Error(l('動画ファイルを選んでください。','Choose a video file.')));
+    if(/^(image|audio|text)\//.test(file.type)||/^application\/(pdf|json|zip)(?:$|[;+])/.test(file.type)) {
+      explainError('type','動画ファイルを選んでください。','Choose a video file.');
       return;
     }
-    if ((state.notes.length || state.recoveryBlobs.length) && !await requestConfirmation(l('元動画を変更','Change source video'),l(
-      '元動画を変更すると、現在の説明区間と未検証の回収音声はすべて削除されます。変更しますか？',
-      'Changing the source video will discard all recorded explanations and recovered audio. Continue?'
-    ),l('変更する','Change video'),l('変更しない','Keep current video'))) return;
-    clearError();
-    const token = ++uploadGeneration;
-    setBusy(true);
-    let input = null;
-    let url = null;
-    let changedPreview = false;
-    const oldTime=sourceVideo.currentTime;
-    const oldGeometry={width:canvas.width,height:canvas.height};
-    try {
-      if (file.size > MAX_SOURCE_BYTES) throw new Error(l('動画は250MiB以内を選んでください。','Choose a video up to 250 MiB.'));
-      input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-      const track = await input.getPrimaryVideoTrack();
-      if (!track) throw new Error(l('映像トラックがありません。','Source has no video track.'));
-      const audio = await input.getPrimaryAudioTrack();
-      if (!await track.canDecode() || (audio && !await audio.canDecode())) {
-        throw new Error(l('元動画の映像または音声をこのブラウザで変換できません。','This browser cannot decode the source video or soundtrack for composition.'));
-      }
-      // Source audio is preserved outside inserted explanations at export.
-      const duration = await input.computeDuration();
-      const exportSourceDuration=await track.computeDuration();
-      if(!(exportSourceDuration>0 && Number.isFinite(exportSourceDuration)))throw new Error('Video duration is invalid');
-      if (!(duration > 0 && duration <= MAX_SOURCE_SECONDS))
-        throw new Error(l('元動画は5分以内を選択してください。','Choose a source up to five minutes.'));
-      const width = await track.getDisplayWidth();
-      const height = await track.getDisplayHeight();
-      if (!(width > 0 && height > 0)) throw new Error(l('映像のサイズが不明です。','Video dimensions are missing.'));
-      // The v0.10.0 test focuses on small SDR clips. No upscaling.
-      const factor = Math.min(1, 640 / Math.max(width,height));
-      canvas.width = Math.max(2, Math.floor(width * factor / 2) * 2);
-      canvas.height = Math.max(2, Math.floor(height * factor / 2) * 2);
-      // Keep the interactive canvas at the actual visible video dimensions
-      // even for narrow portrait footage. Avoid the invisible letterbox area
-      // that would misalign normalized pointer coordinates on small screens.
-      canvas.parentElement.style.setProperty('--media-ratio',String(canvas.width/canvas.height));
-      url = URL.createObjectURL(file);
-      const loaded = new Promise((resolve,reject) => {
-        let settled=false;
-        const cleanup=()=>{
-          clearTimeout(timer);
-          sourceVideo.removeEventListener('loadeddata',ready);
-          sourceVideo.removeEventListener('error',failed);
-        };
-        const finish=(error)=>{
-          if(settled)return;
-          settled=true;
-          cleanup();
-          if(error)reject(error);
-          else resolve();
-        };
-        const ready=()=>finish();
-        const failed=()=>{
-          const code=sourceVideo.error?.code;
-          const reason=code===4
-            ? l('このブラウザは動画の形式またはコーデックに対応していません。別のブラウザか形式で試してください。',
-                'This browser cannot play the video format or codec. Try a different browser or format.')
-            : l('動画を再生できませんでした。ファイルの形式や破損を確認してください。',
-                'Video could not be decoded. Check its format or integrity.');
-          finish(new Error(reason));
-        };
-        const timer=setTimeout(()=>finish(new Error('Video loading timed out')),15000);
-        sourceVideo.addEventListener('loadeddata',ready);
-        sourceVideo.addEventListener('error',failed);
-      });
-      sourceVideo.pause();
-      sourceVideo.src = url;
-      changedPreview=true;
-      sourceVideo.load();
-      await loaded;
-      if (token !== uploadGeneration) { input.dispose(); URL.revokeObjectURL(url); return; }
-      if (state.input) state.input.dispose();
-      releaseUrl('sourceUrl');
-      state.file = file;
-      state.input = input;
-      state.track = track;
-      state.duration = duration;
-      state.exportSourceDuration=exportSourceDuration;
-      state.sourceUrl = url;
-      url = null;
-      input = null;
-      resetNotes();setBusy(true);
-      state.recoveryBlobs=[];$('recovery').hidden=true;
-      await inspectCapabilities();
-      if(token!==uploadGeneration)return;
-      $('outputName').value=file.name.replace(/\.[^.]+$/,'')+'-explained';
-      // Keep the established studio layout: change-video beside its title,
-      // export settings below transport. Moving nodes preserves their handlers.
-      $('editor').querySelector('.pt-control-head').appendChild($('sourceDropZone'));
 
+    clearError();
+    const generation=uploadGeneration;
+    const trigger=document.activeElement;
+    const candidate=document.createElement('video');
+    candidate.playsInline=true;
+    candidate.preload='auto';
+    let url=null;
+    setBusy(true);
+    try {
+      const {duration,exportSourceDuration,width,height,hasAudio,size}=await inspectSource(file);
+      url=URL.createObjectURL(file);
+      await loadFirstFrame(candidate,url);
+      if(generation!==uploadGeneration)return;
+      if((state.notes.length || state.recoveryBlobs.length) && !await requestConfirmation(
+        l('元動画を変更','Change source video'),
+        l('元動画を変更すると、現在の説明、未検証の回収音声、ページ内の完成動画が削除されます。変更しますか？',
+          'Changing the video will discard your explanations, recovered audio and any finished video on this page. Continue?'),
+        l('変更する','Change video'),l('変更しない','Keep current video')))return;
+      if(generation!==uploadGeneration)return;
+
+      // Commit the already playable element. Resizing a canvas clears its
+      // pixels, so leave both the video and drawing untouched until this point.
+      uploadGeneration++;
+      const previous=sourceVideo;
+      candidate.id='sourceVideo';
+      candidate.addEventListener('timeupdate',updatePosition);
+      candidate.addEventListener('pause',updateSourcePlaybackLabel);
+      candidate.addEventListener('play',updateSourcePlaybackLabel);
+      previous.replaceWith(candidate);
+      sourceVideo=candidate;
+      releaseVideo(previous);
+      releaseUrl('sourceUrl');
+      Object.assign(state,{file,duration,exportSourceDuration,sourceUrl:url});
+      url=null;
+      canvas.width=size.width;
+      canvas.height=size.height;
+      canvas.parentElement.style.setProperty('--media-ratio',String(size.width/size.height));
+      resetNotes();
+      state.recoveryBlobs=[];
+      renderRecovery();
+      updateSourcePlaybackLabel();
+      $('outputName').value=file.name.replace(/\.[^.]+$/,'')+'-explained';
+      $('editor').querySelector('.pt-control-head').appendChild($('sourceDropZone'));
       $('sourcePanel').hidden=true;
-      $('editor').hidden = false;
-      $('seek').value = '0';
-      $('position').textContent = fmt(0);
+      $('editor').hidden=false;
+      updatePosition();
       const metadata=file.name+' · '+fmt(duration)+' · '+width+'×'+height+' · ';
-      $('sourceInfo').dataset.ja=metadata+(audio ? '元音声あり' : '無音動画');
-      $('sourceInfo').dataset.en=metadata+(audio ? 'Original audio present' : 'Silent source');
-      $('sourceInfo').textContent=$('sourceInfo').dataset[lang];
-      info('元動画の再生では音声も聞けます。説明の録音を始めると元動画は停止します。',
-        'Playing the original also plays its soundtrack. Starting narration pauses the source.');
-    } catch (e) {
-      canvas.width=oldGeometry.width;canvas.height=oldGeometry.height;
-      canvas.parentElement.style.setProperty('--media-ratio',String(canvas.width/canvas.height));
-      if(changedPreview) {
-        sourceVideo.pause();
-        if(state.sourceUrl) {
-          sourceVideo.src=state.sourceUrl;
-          sourceVideo.load();
-          sourceVideo.addEventListener('loadeddata',()=>{
-            sourceVideo.currentTime=Math.min(Math.max(0,oldTime),Math.max(0,state.duration-.01));
-          },{once:true});
-        }else{
-          sourceVideo.removeAttribute('src');
-          sourceVideo.load();
-        }
-      }
-      input?.dispose();
-      if (url) URL.revokeObjectURL(url);
-      showError(e);
+      setMessage('sourceInfo',metadata+(hasAudio?'元音声あり':'無音動画'),metadata+(hasAudio?'Original audio present':'Silent source'));
+      const dimensions=size.width+'×'+size.height;
+      setMessage('outputSize','出力サイズ '+dimensions,'Output size '+dimensions);
+      info('説明を追加する位置を選んでください。説明中は元動画が停止します。',
+        'Choose where to add an explanation. The source pauses while you explain.');
+      await inspectCapabilities();
+    } catch(error) {
+      showError(error,'この動画を読み込めません。ファイルが壊れていないか確認するか、別の形式の動画を選んでください。',
+        'Could not load this video. Check the file for damage or choose a different video format.');
     } finally {
-      if (token === uploadGeneration) setBusy(false);
+      if(url) {
+        releaseVideo(candidate);
+        URL.revokeObjectURL(url);
+      }
+      setBusy(false);
+      if(document.activeElement===document.body && trigger?.isConnected) trigger.focus({preventScroll:true});
     }
   }
   // Offer the phone Files picker without an accept filter. Both selectors
@@ -600,19 +600,18 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     try {
       if (sourceVideo.paused) { browseSource();await sourceVideo.play(); }
       else sourceVideo.pause();
-    } catch(e) { showError(e); }
+    } catch(e) {
+      showError(e,'元動画を再生できません。別の位置から再生してください。','Could not play the source. Try playing from another position.');
+    }
   });
   function updatePosition() {
     if (!state.file || state.session) return;
     $('seek').value = String(Math.round(1000 * (sourceVideo.currentTime / state.duration)));
     $('position').textContent = fmt(sourceVideo.currentTime);
   }
-  sourceVideo.addEventListener('timeupdate',updatePosition);
   function updateSourcePlaybackLabel() {
     $('playSource').textContent=sourceVideo.paused ? l('元動画を再生','Play source') : l('元動画を停止','Pause source');
   }
-  sourceVideo.addEventListener('pause',updateSourcePlaybackLabel);
-  sourceVideo.addEventListener('play',updateSourcePlaybackLabel);
   $('seek').addEventListener('input',e=>{
     if (!state.file || state.session) return;
     sourceVideo.pause();browseSource();
@@ -647,9 +646,12 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     $('drawUndo').disabled=!available || !state.undoStack.length;
     $('drawRedo').disabled=!available || !state.redoStack.length;
     $('drawClear').disabled=!available || !state.strokes.length;
-    canvas.tabIndex=available && state.tool==='point'?0:-1;
-    canvas.setAttribute('role',state.tool==='point'?'button':'img');
-    canvas.setAttribute('aria-label',state.tool==='point'?l('動画上の指差し。矢印キーで位置調整、EnterまたはSpaceで配置','Point on video. Arrow keys to move; Enter or Space to place'):l('動画上の描画','Drawing on video'));
+    const pointing=available && state.tool==='point';
+    canvas.tabIndex=pointing?0:-1;
+    canvas.setAttribute('role',pointing?'button':'img');
+    canvas.setAttribute('aria-label',pointing
+      ? l('動画上の指差し。矢印キーで位置調整、EnterまたはSpaceで配置','Point on video. Use arrow keys to move and Enter or Space to place a mark.')
+      : canvas.getAttribute('data-'+lang+'-aria-label'));
     canvas.setAttribute('aria-disabled',String(!available));
     updateKeyboardCursor();
   }
@@ -711,17 +713,21 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       event.preventDefault();event.stopPropagation();
       keyboardPoint.x=Math.min(1,Math.max(0,keyboardPoint.x+keys[event.key][0]*delta));
       keyboardPoint.y=Math.min(1,Math.max(0,keyboardPoint.y+keys[event.key][1]*delta));
-      $('drawingAnnouncement').textContent=l('指差し位置 ','Point position ')+Math.round(keyboardPoint.x*100)+'%, '+Math.round(keyboardPoint.y*100)+'%';updateKeyboardCursor();
+      const position=Math.round(keyboardPoint.x*100)+'%, '+Math.round(keyboardPoint.y*100)+'%';
+      setMessage('drawingAnnouncement','指差し位置 '+position,'Point position '+position);
+      updateKeyboardCursor();
     }else if(event.key==='Enter'||event.key===' '||event.code==='Space') {
       event.preventDefault();event.stopPropagation();
-      if(addStroke({...keyboardPoint})){drawingChanged();$('drawingAnnouncement').textContent=l('指差しリングを置きました。','Point marker placed.');}
+      if(addStroke({...keyboardPoint})){drawingChanged();setMessage('drawingAnnouncement','指差しリングを置きました。','Point marker placed.');}
     }
   });
-  for(const button of document.querySelectorAll('[data-draw-tool],[data-draw-color]'))button.addEventListener('click',()=>{
+  for(const button of document.querySelectorAll('[data-draw-tool],[data-draw-color]'))button.addEventListener('click',event=>{
     if(!canDraw())return;finishStroke();
     if(button.dataset.drawTool)state.tool=button.dataset.drawTool;
     if(button.dataset.drawColor)state.color=button.dataset.drawColor;
     updateDrawingControls();
+    // The video precedes the tools in the natural reading order.
+    if(button.dataset.drawTool==='point' && event.detail===0)canvas.focus();
   });
   $('drawUndo').addEventListener('click',()=>{if(canDraw()){finishStroke();if(undoDrawing(state))drawingChanged();}});
   $('drawRedo').addEventListener('click',()=>{if(canDraw()){finishStroke();if(redoDrawing(state))drawingChanged();}});
@@ -751,7 +757,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       // be decoding. Never capture an earlier/stale frame as the insertion base.
       if (sourceVideo.seeking || sourceVideo.readyState < 2) {
         await new Promise((resolve,reject)=>{
-          const timeout=setTimeout(()=>{cleanup();reject(new Error('Destination frame not ready'));},10000);
+          const timeout=setTimeout(()=>{cleanup();reject(new EditorError('動画の読み込みに時間がかかっています。位置を選び直してから説明を追加してください。',
+            'The frame is taking too long to load. Choose a position and try adding the explanation again.'));},10000);
           function cleanup(){
             clearTimeout(timeout);
             sourceVideo.removeEventListener('seeked',check);
@@ -767,15 +774,18 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
           check();
         });
       }
-      const freeze=document.createElement('canvas');
-      freeze.width=canvas.width;freeze.height=canvas.height;
-      const freezeCtx=freeze.getContext('2d',{alpha:false});
-      if(sourceVideo.readyState<2) throw new Error(l('動画のフレームを準備できません。','Source frame not available.'));
-      // A replacement keeps the original insertion's exact frozen frame.
-      freezeCtx.drawImage(replacing?.freeze || sourceVideo,0,0,freeze.width,freeze.height);
+      // Annotations are drawn separately, so a redo can reuse the immutable
+      // source frame without allocating another full-resolution canvas.
+      const freeze=replacing?.freeze || document.createElement('canvas');
+      if(!replacing) {
+        if(sourceVideo.readyState<2) throw new EditorError('映像を表示してから再試行してください。','Wait for the source frame to appear and try again.');
+        freeze.width=canvas.width;
+        freeze.height=canvas.height;
+        freeze.getContext('2d',{alpha:false}).drawImage(sourceVideo,0,0,freeze.width,freeze.height);
+      }
       const silent=$('silentNote').checked;
       const type=silent ? null : recordingType();
-      if(!silent&&!type) throw new Error(l('対応する録音形式がありません。','No supported narration recording format.'));
+      if(!silent&&!type) throw new EditorError('録音に対応していません。「音声を録音しない」を選んでください。','Recording is unavailable. Select “Do not record audio”.');
       if(!silent){
         try {
           mic=await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true }, video:false });
@@ -792,7 +802,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
           return;
         }
       }
-      if(document.hidden) throw new Error(l('画面に戻ってから録音を開始してください。','Return to this page before starting recording.'));
+      if(document.hidden) throw new EditorError('画面に戻ってから説明を追加してください。','Return to this page before adding an explanation.');
       const recorder=silent ? null : new MediaRecorder(mic,{mimeType:type});
       const chunks=[];
       state.chunks=chunks;state.mic=mic;state.recorder=recorder;
@@ -809,7 +819,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       };
       recorder.addEventListener('stop',()=>{
         session.stopped=true;session.resolve();
-        if(!session.requested && !session.error) session.error=new Error(l('録音が中断されました。回収データは未検証です。','Recording was interrupted. Recovered audio is unverified.'));
+        if(!session.requested && !session.error) session.error=new EditorError('録音が中断されました。必要な回収音声を保存してから録音し直してください。','Recording was interrupted. Save any recovered audio you need and record again.');
         if(state.session===session) void endExplanation();
       },{once:true});
       recorder.onerror=e=>{
@@ -831,8 +841,15 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     } catch(e) {
       mic?.getTracks().forEach(t=>t.stop());
       stopRecordingClock();
-      state.mic=null;state.recorder=null;state.session=null;showError(e);
+      state.mic=null;state.recorder=null;state.session=null;
+      showError(e,'説明を開始できません。位置を選び直すか、「音声を録音しない」を選んでください。',
+        'Could not start the explanation. Choose a position again or select “Do not record audio”.');
     } finally { setBusy(false); }
+    if(canDraw()) {
+      setMessage('drawingAnnouncement');
+      const target=state.tool==='point' ? canvas : document.querySelector('[data-draw-tool="point"]');
+      target.focus();
+    }
   }
   function updateSummary() {
     $('emptyNotes').hidden=Boolean(state.notes.length || state.session);
@@ -848,7 +865,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     const composed=buildTimeline(state.exportSourceDuration,state.notes,FPS).duration;
     $('noteSummary').textContent=l(
       state.notes.length+'件の説明（合計 '+fmt(total)+'）。元動画 '+fmt(state.duration)+'、完成見込み '+fmt(composed),
-      state.notes.length+' explanation(s), total '+fmt(total)+'. Original '+fmt(state.duration)+', estimated output '+fmt(composed)
+      state.notes.length+(state.notes.length===1?' explanation':' explanations')+', total '+fmt(total)+'. Original '+fmt(state.duration)+', estimated output '+fmt(composed)
     );
     renderNotes();
 
@@ -861,9 +878,10 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       if(index<0)throw new Error('Original explanation changed during editing');
       state.notes[index]=note;
     }else { state.notes.push(note);state.nextNoteId++; }
-    clearResult();$('exportStatus').textContent='';$('notePanel').hidden=false;
+    clearResult();$('notePanel').hidden=false;
     selectNote(note,preparedUrl);
-    info('説明を追加しました。別の位置にも追加するか、動画を作成してください。','Explanation added. Add another at a different position, or create the video.');
+    if(session.replacing) info('説明を作り直しました。動画を再作成してください。','Explanation updated. Create the video again.');
+    else info('説明を追加しました。別の位置にも追加するか、動画を作成してください。','Explanation added. Add another at a different position, or create the video.');
   }
   async function endExplanation() {
     const session=state.session;
@@ -881,11 +899,12 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       let timer;
       try {
         if(recorder)await Promise.race([session.done,new Promise((_,reject)=>{
-          timer=setTimeout(()=>reject(new Error(l('録音終了を確認できませんでした。','Recorder did not finish.'))),5000);
+          timer=setTimeout(()=>reject(new EditorError('録音を終了できませんでした。もう一度録音してください。','The recorder did not finish. Please record again.')),5000);
         })]);
       } finally { clearTimeout(timer); }
       if(session.cancelled) {
-        info('録音を取り消しました。元の説明と前回の完成動画は保持しています。','Recording cancelled. Original explanations and previous output are retained.');
+        if(session.replacing) info('作り直しを取り消しました。元の説明はそのままです。','Redo cancelled. The original explanation is unchanged.');
+        else info('説明の追加を取り消しました。','New explanation cancelled.');
         return;
       }
       if(session.error) throw session.error;
@@ -896,15 +915,15 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       }
       const blob=new Blob(session.chunks,{type:recorder.mimeType||'audio/webm'});
       state.mic?.getTracks().forEach(t=>t.stop());state.mic=null;state.recorder=null;
-      if(blob.size<500) throw new Error(l('音声データが保存されませんでした。','No usable audio was recorded.'));
+      if(blob.size<500) throw new EditorError('音声を記録できませんでした。少し長めに録音してください。','No usable audio was recorded. Try a longer recording.');
       const input=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
       let candidateNoteUrl=null;
       try {
         const audio=await input.getPrimaryAudioTrack();
-        if(!audio || !await audio.canDecode()) throw new Error(l('録音の音声を読み取れません。','Could not decode narration audio.'));
+        if(!audio || !await audio.canDecode()) throw new EditorError('録音を読み取れません。もう一度録音するか、無音の説明を選んでください。','Could not decode the recording. Record again or add a silent explanation.');
         const duration=await audio.computeDuration();
         if(!(duration>.15 && duration<=MAX_NOTE_SECONDS+1))
-          throw new Error(l('録音時間が不正です。','Narration duration is invalid.'));
+          throw new EditorError('録音時間を確認できません。2分以内で録音し直してください。','Could not verify the recording length. Record again for up to two minutes.');
         // A capability query and container duration do not prove payload validity.
         // Decode sequentially without retaining a whole-note PCM buffer. A slow
         // or broken decoder fails closed, leaving the original clip untouched.
@@ -917,9 +936,11 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
               decodedSeconds+=item.buffer.length/item.buffer.sampleRate;
               if(decodedSeconds>MAX_NOTE_SECONDS+2)throw new Error('Decoded narration exceeds limit');
             }
-            if(decodedSeconds<Math.max(.15,duration-.15))throw new Error('Narration audio is incomplete');
+            if(decodedSeconds<Math.max(.15,duration-.15))throw new EditorError(
+              '録音した音声の一部が欠けています。ほかのアプリを閉じるか、短く区切って録音し直してください。',
+              'Part of the recording is missing. Close other apps or record again in shorter sections.');
           })(),new Promise((_,reject)=>{
-            validationTimer=setTimeout(()=>reject(new Error(l('録音音声の確認が時間切れになりました。元の説明は保持しています。','Narration validation timed out. The original is retained.'))),30000);
+            validationTimer=setTimeout(()=>reject(new EditorError('音声の確認が時間切れになりました。短く録音し直してください。','Checking the audio timed out. Try a shorter recording.')),30000);
           })]);
         }finally{clearTimeout(validationTimer);}
         candidateNoteUrl=URL.createObjectURL(blob);
@@ -927,8 +948,15 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       } finally { if(candidateNoteUrl)URL.revokeObjectURL(candidateNoteUrl);input.dispose(); }
     } catch(e) {
       session.failed=true;if(session.mode!=='silent')retainRecovery(session);
-      showError(e);
-      info('録音は完了していません。既存の説明区間は保持しています。','Recording did not complete. Existing explanations are retained.');
+      if(e instanceof ExplanationTooShortError) {
+        explainError('short','説明が短すぎます。もう一度説明を始め、少し待ってから「説明を終了」を押してください。',
+          'The explanation was too short. Try again and wait a moment before choosing Finish explanation.');
+      } else {
+        showError(e,'説明を保存できませんでした。もう一度説明を追加してください。',
+          'Could not save the explanation. Try adding it again.');
+      }
+      if(state.notes.length) info('追加済みの説明はそのままです。','Existing explanations are unchanged.');
+      else info('説明を追加する位置を選べます。','Choose where to add an explanation.');
     } finally {
       state.session=null;
       state.mic?.getTracks().forEach(t=>t.stop());state.mic=null;state.recorder=null;
@@ -937,6 +965,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       canvas.hidden=true;sourceVideo.hidden=false;
       if(state.note)renderSelectedFrame();
       updatePosition();setBusy(false);
+      if(!session.failed) $(session.replacing?'rerecord':'startNote').focus();
     }
   }
   $('silentNote').addEventListener('change',()=>{if($('silentNote').checked&&errorNode.dataset.kind==='microphone')clearError();renderCapabilities();setBusy(state.busy);});
@@ -953,42 +982,36 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     const video=document.createElement('video');
     video.muted=true;video.playsInline=true;
     try {
-      await new Promise((resolve,reject)=>{
-        const cleanup=()=>{clearTimeout(timer);video.removeEventListener('loadeddata',ready);video.removeEventListener('error',failed);};
-        const ready=()=>{cleanup();resolve();};
-        const failed=()=>{cleanup();reject(new Error('Output failed to decode'));};
-        const timer=setTimeout(()=>{cleanup();reject(new Error('Output preview timed out'));},15000);
-        video.addEventListener('loadeddata',ready);video.addEventListener('error',failed);
-        video.src=url;video.load();
-      });
-      if(!(video.videoWidth>0 && video.videoHeight>0))throw new Error('Output has no video frames');
-    } finally {video.removeAttribute('src');video.load();}
+      await loadFirstFrame(video,url);
+    } finally { releaseVideo(video); }
   }
   async function exportVideo() {
     if(!state.notes.length||state.busy||state.session||!state.file||!state.capabilities?.encode)return;
     const profile=exportFormat($('exportFormat').value);
+    const labels=$('exportFormat').selectedOptions[0].dataset;
     clearError();
     exportTask={cancelled:false};
+    exportProgress('書き出しを準備しています…','Preparing export…');
     $('cancelExport').hidden=false;
     $('cancelExport').disabled=false;
     setBusy(true);
-    let videoInput=null,output=null,temporaryResult=null,candidateUrl=null,cancelled=false;
+    let videoInput=null,sourceSamples=null,output=null,temporaryResult=null,candidateUrl=null,cancelled=false;
     const audioInputs=[];
     try {
       if(pendingExportCleanup.size) {
-        exportProgress(l('残った一時ファイルを片付けています…','Retrying temporary-file cleanup…'));
+        exportProgress('残った一時ファイルを片付けています…','Retrying temporary-file cleanup…');
         const cleaned=await pendingExportCleanup.retry();
         renderCleanupWarning();
         checkExportCancelled();
-        if(!cleaned)throw new Error(l('一時ファイルの削除がまだ完了していません。新しい書き出しは開始しません。','Temporary cleanup is still pending. No new export was started.'));
+        if(!cleaned)throw new EditorError('一時ファイルの削除がまだ完了していません。新しい書き出しは開始しません。','Temporary cleanup is still pending. No new export was started.');
       }
       if(typeof VideoEncoder==='undefined'||typeof AudioEncoder==='undefined') {
-        throw new Error(l('このブラウザの動画・音声書き出し機能には未対応です。','WebCodecs video/audio encoding is unavailable.'));
+        throw new EditorError('このブラウザでは書き出せません。WebCodecs 対応のブラウザをお試しください。','Try a browser that supports WebCodecs video and audio encoding.');
       }
       videoInput=new Input({source:new BlobSource(state.file),formats:ALL_FORMATS});
       const vt=await videoInput.getPrimaryVideoTrack();
       const originalAudio=await videoInput.getPrimaryAudioTrack();
-      if(!vt)throw new Error(l('元動画の映像を読み込めません。','Source video track is unavailable.'));
+      if(!vt)throw new EditorError('元動画の映像を読み込めません。元のファイルが端末にあるか確認してください。','Could not read the source video. Check that the original file is still on this device.');
       const duration=await vt.computeDuration();
       const ordered=state.notes.map(note=>({...note})).sort((a,b)=>a.position-b.position || a.id-b.id);
       for(const note of ordered) {
@@ -999,7 +1022,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
         const input=new Input({source:new BlobSource(note.blob),formats:ALL_FORMATS});
         audioInputs.push({input});
         const track=await input.getPrimaryAudioTrack();
-        if(!track)throw new Error(l('説明音声を読み込めません。','An explanation has no decoded audio.'));
+        if(!track)throw new EditorError('説明 '+note.id+' の音声を読み込めません。この説明を作り直してください。','Could not read the audio for explanation '+note.id+'. Redo this explanation.');
         const actual=await track.computeDuration();
         if(!(actual>.15&&actual<=MAX_NOTE_SECONDS+1))throw new Error('Invalid explanation duration');
         // Keep note id and video/pen events but honor the actual decoded audio duration.
@@ -1009,7 +1032,12 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       checkExportCancelled();
       const timeline=buildTimeline(duration,ordered,FPS);
       const fullDuration=timeline.duration;
-      if(fullDuration>Math.min(MAX_OUTPUT_SECONDS,profile.maxSeconds))throw new Error(profile.extension==='mp4' ? l('MP4の試験上限は完成30秒です。説明を短くするかWebMを選んでください。','MP4 experimental output limit is 30 seconds. Shorten the composition or choose WebM.') : l('完成動画は試験上限10分を超えています。','Experimental output exceeds the 10-minute limit.'));
+      if(fullDuration>Math.min(MAX_OUTPUT_SECONDS,profile.maxSeconds)) {
+        if(profile.extension==='mp4') throw new EditorError('MP4の試験上限は完成30秒です。説明を短くするかWebMを選んでください。',
+          'MP4 experimental output limit is 30 seconds. Shorten the composition or choose WebM.');
+        throw new EditorError('完成動画が上限の10分を超えています。説明を短くしてください。',
+          'The video exceeds the 10-minute limit. Shorten the explanations.');
+      }
       const renderCanvas=document.createElement('canvas');
       renderCanvas.width=canvas.width;renderCanvas.height=canvas.height;
       const renderCtx=renderCanvas.getContext('2d',{alpha:false});
@@ -1030,7 +1058,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
             const cleaned=await pendingExportCleanup.remove(temporaryResult);
             temporaryResult=null;
             renderCleanupWarning();
-            if(!cleaned)throw new Error(l('一時ファイルの削除が完了していないため、書き出しを停止しました。','Export stopped because temporary cleanup is pending.'));
+            if(!cleaned)throw new EditorError('一時ファイルの削除が完了していないため、書き出しを停止しました。','Export stopped because temporary cleanup is pending.');
           }
           temporaryResult=null;
         }
@@ -1038,8 +1066,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       if(!outputTarget) {
         const estimate=fullDuration*(900000+96000)/8*1.5;
         if(estimate>MAX_RAM_EXPORT_ESTIMATE) {
-          throw new Error(l('この端末では長い動画を一時保存できません。短くして再試行してください。',
-            'Temporary storage is unavailable; try a shorter composition.'));
+          throw new EditorError('この端末では長い動画を一時保存できません。短くして再試行してください。',
+            'Temporary storage is unavailable; try a shorter composition.');
         }
         outputTarget=new BufferTarget();
       }
@@ -1048,7 +1076,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       const audioSource=new AudioBufferSource({codec:profile.audio,quality:new Quality({bitrate:96000})});
       output.addVideoTrack(videoSource,{frameRate:FPS});
       output.addAudioTrack(audioSource);
-      exportProgress(l('元音声と説明音声を合成しています…','Composing source audio and explanations…'));
+      exportProgress('元音声と説明音声を合成しています…','Composing source audio and explanations…');
       await output.start();
       checkExportCancelled();
 
@@ -1107,15 +1135,21 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
         throw new Error('Audio timeline sample count mismatch');
       }
       if(originalAudio&&!seenAudio.has('original')) {
-        throw new Error(l('元動画の音声を読み取れません。','Could not decode source soundtrack.'));
+        throw new EditorError('元動画の音声を読み取れません。元のファイルを再生して、音声を確認してください。','Could not decode the soundtrack. Play the original file to check its audio.');
       }
       for(const item of audioInputs) {
         if(!seenAudio.has(item.note.id))throw new Error('Explanation audio missing: '+item.note.id);
       }
-      exportProgress(l('元動画と説明を結合しています…','Composing original frames and explanations…'));
+      exportProgress('元動画と説明を結合しています…','Composing original frames and explanations…');
 
       const sink=new VideoSampleSink(vt);
       const firstVideoTimestamp=await vt.getFirstTimestamp();
+      // Every original frame is consumed in order, even across insertions.
+      // Batch the timestamps so HD exports don't re-decode from a keyframe
+      // for every output frame. The sink bounds the decoded frame queue.
+      const timestamps=Array.from({length:timeline.sourceFrames},(_,frame)=>
+        sourceSampleTime(frame,FPS,duration,firstVideoTimestamp));
+      sourceSamples=sink.samplesAtTimestamps(timestamps);
       let segIndex=0;
       const clipEvents=new Map();
       const clipDrawings=new Map();
@@ -1137,17 +1171,16 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
           renderCtx.drawImage(seg.note.freeze,0,0,renderCanvas.width,renderCanvas.height);
           paintStrokes(renderCtx,strokes,renderCanvas.width,renderCanvas.height);
         }else{
-          const originalFrame=seg.sourceStart+(frame-seg.outputStart);
-          const sourceTime=sourceSampleTime(originalFrame,FPS,duration,firstVideoTimestamp);
-          const sample=await sink.getSample(sourceTime);
-          if(!sample)throw new Error(l('元動画のフレームを読み出せません。','Could not decode an original frame.'));
+          const {value:sample}=await sourceSamples.next();
+          if(!sample)throw new EditorError('元動画の一部を読み取れません。元のファイルを最後まで再生できるか確認してください。','Could not decode part of the video. Check that the original file plays to the end.');
           try {sample.draw(renderCtx,0,0,renderCanvas.width,renderCanvas.height);}
           finally {sample.close();}
         }
         checkExportCancelled();
         await videoSource.add(frame/FPS,1/FPS,{keyFrame:frame===seg.outputStart});
         if(frame%15===0){
-          exportProgress(l('書き出し中 ','Encoding ')+Math.round((frame+1)/timeline.frames*100)+'%');
+          const percent=Math.round((frame+1)/timeline.frames*100)+'%';
+          exportProgress('書き出し中 '+percent,'Encoding '+percent);
           await new Promise(resolve=>setTimeout(resolve,0));
         }
       }
@@ -1157,7 +1190,8 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       const encoded=temporaryResult ? await temporaryResult.handle.getFile() : output.target.buffer;
       checkExportCancelled();
       const resultBlob=encoded && new Blob([encoded],{type:profile.mime});
-      if(!resultBlob||resultBlob.size<2048)throw new Error('Encoded output is empty');
+      if(!resultBlob||resultBlob.size<2048)throw new EditorError('完成動画のデータがありません。短い動画で再試行してください。',
+        'No video was produced. Try exporting a shorter video.');
       candidateUrl=URL.createObjectURL(resultBlob);
       await checkResultPlayable(candidateUrl);
       checkExportCancelled();
@@ -1173,18 +1207,22 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       $('result').dataset.storage=state.resultTemp ? 'temporary-file' : 'memory';
       $('result').hidden=false;
       $('result').scrollIntoView({block:'start'});
-      $('resultInfo').textContent=l('完成動画 ','Output ')+fmt(fullDuration)
-        +' · '+profile.label+' · '+Math.round(resultBlob.size/1024)+' KiB'
-        +' · '+ordered.length+l('件の説明',' inserted explanation(s)');
-      $('exportStatus').textContent=l('完成動画を生成しました。最後まで再生して確認してください。',
+      const size=renderCanvas.width+'×'+renderCanvas.height;
+      const details=' · '+size+' · '+Math.round(resultBlob.size/1024)+' KiB · '+ordered.length;
+      setMessage('resultInfo',
+        '完成動画 '+fmt(fullDuration)+' · '+labels.ja+details+'件の説明',
+        'Output '+fmt(fullDuration)+' · '+labels.en+details+(ordered.length===1?' inserted explanation':' inserted explanations'));
+      setMessage('exportStatus','完成動画を生成しました。最後まで再生して確認してください。',
         'Composition complete. Play the entire output to check it.');
     }catch(error){
       cancelled=error===exportCancelled;
-      if(!cancelled) showError(error);
-      if(error===exportCancelled) exportProgress('');
-      else
-      $('exportStatus').textContent=l('書き出しできませんでした。説明区間と前回の完成動画（ある場合）は保持しています。前回の動画を先に保存してください。このページを開いたまま、端末の空き容量を確認して再試行できます。ページの再読み込みやサイトデータの削除は避けてください。',
-        'Export failed. Your explanations and previous successful output (if any) are retained. Save the previous output first. Keep this page open, check available device storage and retry. Avoid reloading or clearing site data.');
+      if(cancelled) exportProgress();
+      else {
+        showError(error,'動画を書き出せません。端末の空き容量を確認して再試行するか、短い動画でお試しください。',
+          'Could not export the video. Check available storage and retry, or try a shorter video.');
+        setMessage('exportStatus','書き出しに失敗しました。説明と前回の完成動画は保持しています。前回の動画があれば先に保存し、このページを開いたまま端末の空き容量を確認して再試行してください。サイトデータの削除は避けてください。',
+          'Export failed. Your explanations and any previous video are still available. Save that video first. Keep this page open, check available device storage and retry. Avoid reloading or clearing site data.');
+      }
       if(output && output.state!=='finalized' && output.state!=='canceled'){
         try {await output.cancel();}catch{}
       }
@@ -1192,12 +1230,13 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
       if(candidateUrl) URL.revokeObjectURL(candidateUrl);
       if(temporaryResult) await pendingExportCleanup.remove(temporaryResult);
       renderCleanupWarning();
+      await sourceSamples?.return();
       videoInput?.dispose();
       for(const item of audioInputs) item.input?.dispose();
       exportTask=null;
       $('cancelExport').hidden=true;
-      if(cancelled && pendingExportCleanup.size) $('exportStatus').textContent=l('書き出しは停止しましたが、一時ファイルの削除が未完了です。下の案内を確認してください。','Export stopped, but temporary-file cleanup is pending. Follow the cleanup guidance.');
-      else if(cancelled) $('exportStatus').textContent=l('書き出しを中止しました。説明と前回の完成動画は保持しています。再試行できます。','Export cancelled. Explanations and the previous output are retained. You can retry.');
+      if(cancelled && pendingExportCleanup.size) setMessage('exportStatus','書き出しは停止しましたが、一時ファイルの削除が未完了です。下の案内を確認してください。','Export stopped, but temporary-file cleanup is pending. Follow the cleanup guidance.');
+      else if(cancelled) setMessage('exportStatus','書き出しを中止しました。説明と前回の完成動画は保持しています。再試行できます。','Export cancelled. Explanations and the previous output are retained. You can retry.');
       setBusy(false);
     }
   }
@@ -1214,17 +1253,16 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     if(!state.resultUrl)return;
     const a=document.createElement('a');a.href=state.resultUrl;a.download=outputName();
     document.body.append(a);a.click();a.remove();
-    $('saveStatus').textContent=l('保存操作を開始しました。端末の保存先を確認してください。結果は再保存できます。','Save requested. Check your device for the file; the result remains available to save again.');
+    setMessage('saveStatus','保存操作を開始しました。端末の保存先を確認してください。結果は再保存できます。','Save requested. Check your device for the file; the result remains available to save again.');
   });
   $('share').addEventListener('click',async()=>{
     if(!state.resultBlob)return;
     try {
       await navigator.share({files:[outputFile()]});
-      $('saveStatus').textContent=l('共有操作を終了しました。結果は保持しています。','Share action completed. The result is retained.');
+      setMessage('saveStatus','共有操作を終了しました。結果は保持しています。','Share action completed. The result is retained.');
     }catch(e){
-      $('saveStatus').textContent=e.name==='AbortError'
-        ? l('共有を取り消しました。結果は保持しています。','Sharing cancelled. The result is retained.')
-        : l('共有できませんでした。保存を試してください。結果は保持しています。','Sharing failed. Try Save; the result is retained.');
+      if(e.name==='AbortError') setMessage('saveStatus','共有を取り消しました。結果は保持しています。','Sharing cancelled. The result is retained.');
+      else setMessage('saveStatus','共有できませんでした。保存を試してください。結果は保持しています。','Sharing failed. Try Save. The result is retained.');
     }
   });
   function retainRecovery(session) {
@@ -1252,7 +1290,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
   }
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden && state.session && !state.session.finishing) {
-      state.session.error=new Error(l('画面が非表示になり録音を中断しました。','Recording interrupted because the page became hidden.'));
+      state.session.error=new EditorError('画面が非表示になり説明を中断しました。この画面を開いたまま再試行してください。','The page was hidden. Keep it visible and try adding the explanation again.');
       void endExplanation();
     }
   });
@@ -1280,7 +1318,7 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     if(event.persisted)return;
     stopRecordingClock();
     state.mic?.getTracks().forEach(t=>t.stop());
-    if(state.input)state.input.dispose();
+    uploadGeneration++;
     clearResult();
     for(const k of ['sourceUrl','noteUrl'])releaseUrl(k);
   });
@@ -1336,7 +1374,6 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     } catch {
       if (action !== current || !about.open) return;
       status.textContent = japanese() ? '選択した文字を手動でコピーしてください。' : 'Copy the selected text manually.';
-      selection.setAttribute('aria-label', japanese() ? 'バージョン情報' : 'Version info');
       selection.value = text;
       selection.hidden = false;
       selection.focus();

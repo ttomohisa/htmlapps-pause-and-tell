@@ -46,7 +46,10 @@ INSTRUMENT = """(() => {
   };
   const encode = VideoEncoder.prototype.encode;
   VideoEncoder.prototype.encode = function(...args) {
-    if (window.__testEncodeFailure) throw new Error('Injected encoding failure');
+    if (window.__testEncodeFailure) {
+      window.__failedEncoding = true;
+      throw new Error('Injected encoding failure');
+    }
     return encode.apply(this, args);
   };
 })();"""
@@ -70,8 +73,9 @@ def record_note(page):
     expect(page.locator('#recordingElapsed')).to_have_text(re.compile(r'^Recording \d+:\d{2}$'))
     expect(page.locator('#recordingBudget')).to_be_hidden()
     page.wait_for_timeout(1000)
-    elapsed=float(page.locator('#recordingClock').get_attribute('data-elapsed'))
-    remaining=float(page.locator('#recordingClock').get_attribute('data-remaining'))
+    # Read both counters from the same tick, even on a busy browser.
+    elapsed, remaining = page.locator('#recordingClock').evaluate(
+        'node => [Number(node.dataset.elapsed), Number(node.dataset.remaining)]')
     assert elapsed>=.5 and abs(elapsed+remaining-120)<.01
     # Only the display clock is advanced; the real recorder and auto-stop timer
     # remain untouched. Restore it before the actual audio is committed.
@@ -136,6 +140,161 @@ def missing_recorder(page, url, source, out):
     expect(page.locator('#silentNotePreview')).to_be_visible()
     assert not page.evaluate('__testTracks.length'), 'Silent explanation requested microphone'
 
+
+
+def editor_workflow(page, url, source, out):
+    """One short HD clip covers the keyboard, localization and replacement boundary."""
+    hd = out / 'hd.webm'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                    'color=c=0x404040:size=1280x720:rate=15:duration=1', '-an', '-c:v',
+                    'libvpx', '-deadline', 'realtime', '-cpu-used', '8', str(hd)], check=True)
+    page.set_viewport_size({'width':1280, 'height':800})
+    page.goto(url)
+    labels = {
+        '#noteList': ('追加した説明の一覧', 'Recorded explanation segments'),
+        '#notePlayer': ('録音した説明音声', 'Recorded narration'),
+        '#drawCanvas': ('動画上の描画', 'Drawing on video'),
+        '[data-bk-select]': ('バージョン情報', 'Version info'),
+    }
+    for language in ('ja','en','ja'):
+        if page.locator('html').get_attribute('lang') != language:
+            page.locator('#language').click()
+        expect(page.locator('#sourceFile')).to_have_accessible_name('動画を選ぶ' if language == 'ja' else 'Choose a video')
+        for selector, names in labels.items():
+            expect(page.locator(selector)).to_have_attribute('aria-label', names[0 if language=='ja' else 1])
+    page.locator('#sourceFile').set_input_files(str(hd))
+    expect(page.locator('#outputSize')).to_contain_text('1280×720')
+    expect(page.locator('#sourceFile')).to_have_accessible_name('動画を変更')
+    expect(page.locator('#silentNote')).to_be_enabled()
+
+    # Only the session clock is simulated. Drive the whole edit with keys.
+    page.evaluate('window.__clockFrozen = 0')
+    page.locator('#silentNote').focus()
+    page.keyboard.press('Space')
+    page.keyboard.press('Tab')
+    expect(page.locator('#startNote')).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('[data-draw-tool=point]')).to_be_focused()
+    page.keyboard.press('Enter')
+    canvas = page.locator('#drawCanvas')
+    expect(canvas).to_be_focused()
+    page.keyboard.press('ArrowRight')
+    page.evaluate('window.__clockFrozen = 200')
+    page.keyboard.press('Space')
+    expect(page.locator('#drawUndo')).to_be_enabled()
+    for _ in range(15):
+        page.keyboard.press('Tab')
+        if page.locator('#finishNote:focus').count():
+            break
+    expect(page.locator('#finishNote')).to_be_focused()
+    page.evaluate('window.__clockFrozen = 800')
+    page.keyboard.press('Enter')
+    expect(page.locator('#startNote')).to_be_focused()
+    page.evaluate('window.__clockFrozen = null')
+    assert not page.evaluate('__testTracks.length')
+    saved = note_snapshot(page)
+    preview = canvas.evaluate('c => c.toDataURL()')
+    original = page.locator('#sourceVideo').get_attribute('src')
+    page.locator('#export').click()
+    expect(page.locator('#result')).to_be_visible(timeout=60000)
+    result = out / 'hd-output.webm'
+    first = download(page, result)
+    dimensions = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(result)], text=True)
+    assert dimensions.strip() == '1280,720', dimensions
+    # The yellow center of the point should be at 55%, 50% after one right step.
+    rgb = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', '0.4', '-i', str(result),
+        '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+    offset = (360 * 1280 + 704) * 3
+    r, g, b = rgb[offset:offset+3]
+    assert r > 175 and g > 150 and r-b > 65, (r,g,b)
+    page.locator('#language').click()
+    expect(page.locator('#sourceFile')).to_have_accessible_name('Change video')
+    expect(page.locator('#noteSummary')).to_contain_text('1 explanation,')
+    expect(page.locator('#resultInfo')).to_contain_text('1280×720')
+    expect(page.locator('#resultInfo')).to_have_text(re.compile(r'.*1 inserted explanation$'))
+    expect(page.locator('#exportStatus')).to_contain_text('Composition complete')
+    expect(page.locator('#saveStatus')).to_contain_text('Save requested')
+    page.locator('#language').click()
+
+    for name, mime, data, phrase in [
+        ('empty.mp4','video/mp4',b'', '空の動画'),
+        ('text.txt','text/plain',b'text','動画ファイル'),
+        ('broken.mp4','video/mp4',b'not video data','この動画を読み込めません')
+    ]:
+        # An error can arrive while the editor is still scrolling.
+        page.evaluate("window.scrollTo(0,document.body.scrollHeight)")
+        page.locator('#sourceFile').set_input_files({'name':name, 'mimeType':mime, 'buffer':data})
+        error = page.locator('#error')
+        expect(error).to_contain_text(phrase)
+        expect(error).to_be_focused()
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(error).to_be_in_viewport(ratio=1)
+        assert error.evaluate("e => e.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom")
+        expect(page.locator('#confirmDialog')).to_be_hidden()
+        assert page.locator('#sourceVideo').get_attribute('src') == original
+        assert note_snapshot(page) == saved
+        assert canvas.evaluate('c => c.toDataURL()') == preview
+    page.locator('#language').click()
+    expect(page.locator('#error')).to_contain_text('Could not load this video')
+    page.locator('#language').click()
+    expect(page.locator('#error')).to_contain_text('この動画を読み込めません')
+
+    # Pass inspection with a valid file but fail the video element's first
+    # decode. No confirmation or destructive change should happen in between.
+    page.evaluate("""() => {
+        const create = URL.createObjectURL;
+        URL.createObjectURL = file => {
+            URL.createObjectURL = create;
+            window.__badMediaUrl = create(new Blob(['bad frame'], {type: file.type}));
+            return window.__badMediaUrl;
+        };
+        const revoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = url => {
+            if (url === window.__badMediaUrl) {
+                window.__badMediaReleased = true;
+                URL.revokeObjectURL = revoke;
+            }
+            revoke(url);
+        };
+    }""")
+    page.locator('#sourceFile').set_input_files(str(hd))
+    page.wait_for_function('() => window.__badMediaReleased === true', timeout=5000)
+    expect(page.locator('#error')).to_contain_text('この動画を読み込めません')
+    expect(page.locator('#confirmDialog')).to_be_hidden()
+    assert page.locator('#sourceVideo').get_attribute('src') == original
+    assert note_snapshot(page) == saved
+    assert canvas.evaluate('c => c.toDataURL()') == preview
+
+    page.set_viewport_size({'width':390,'height':844})
+    page.locator('#rerecord').click()
+    expect(canvas).to_be_focused()
+    page.locator('#cancelNote').click()
+    expect(page.locator('#rerecord')).to_be_focused()
+    expect(page.locator('#captureStatus')).to_contain_text('作り直しを取り消しました')
+    page.evaluate('window.__clockFrozen = 0')
+    page.locator('#rerecord').click()
+    page.locator('#finishNote').click()
+    page.evaluate('window.__clockFrozen = null')
+    expect(page.locator('#error')).to_contain_text('説明が短すぎます')
+    expect(page.locator('#error')).to_be_in_viewport(ratio=1)
+    expect(page.locator('#error')).not_to_contain_text('Explanation is too short')
+    page.locator('#sourceFallbackFile').set_input_files(str(source))
+    expect(page.locator('#confirmCancel')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(page.locator('#sourceFile')).to_be_enabled()
+    assert note_snapshot(page) == saved
+    assert canvas.evaluate('c => c.toDataURL()') == preview
+    assert download(page, out / 'hd-retained.webm') == first
+
+    page.locator('#sourceFallbackFile').set_input_files(str(source))
+    page.locator('#confirmAccept').click()
+    expect(page.locator('#sourceInfo')).to_contain_text(source.name)
+    expect(page.locator('#noteList .note-item')).to_have_count(0)
+    expect(page.locator('#result')).to_be_hidden()
+    page.locator('#language').click()
+    for selector in ('#error', '#exportStatus', '#saveStatus', '#resultInfo'):
+        expect(page.locator(selector)).to_be_empty()
 
 
 def silent_explanations(page, url, source, out, output_format='webm'):
@@ -258,15 +417,17 @@ def recording_failure(page, url, source, out, kind):
             page.evaluate("""fault => {
               if(fault === 'decode') {
                 window.__originalDecode=AudioDecoder.prototype.decode;
-                AudioDecoder.prototype.decode=function(){throw new Error('Injected narration decode failure');};
+                AudioDecoder.prototype.decode=function(){window.__failedNarration=fault;throw new Error('Injected narration decode failure');};
               } else {
                 window.__originalCreateUrl=URL.createObjectURL;
-                URL.createObjectURL=function(){throw new Error('Injected narration URL failure');};
+                URL.createObjectURL=function(){window.__failedNarration=fault;throw new Error('Injected narration URL failure');};
               }
             }""",fault)
             page.locator('#finishNote').click()
             assert_recovered(page, before, preview)
-            expect(page.locator('#error')).to_contain_text('Injected narration')
+            assert page.evaluate('window.__failedNarration')==fault
+            expect(page.locator('#error')).to_contain_text('Could not save the explanation')
+            expect(page.locator('#error')).not_to_contain_text('Injected')
             page.evaluate("""fault => {
               if(fault === 'decode')AudioDecoder.prototype.decode=__originalDecode;
               else URL.createObjectURL=__originalCreateUrl;
@@ -314,11 +475,11 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
         load(page,url,mismatched)
         page.locator('#exportFormat').select_option('mp4')
         expect(page.locator('#durationBudget')).to_contain_text('29.0s / MP4 experimental limit 30.0s')
-        expect(page.locator('#durationBudget')).to_contain_text('narration room 1.0s')
+        expect(page.locator('#durationBudget')).to_contain_text('About 1.0s left for explanations')
         assert page.locator('#exportBudget').evaluate('(e)=>e.hidden')
         assert not page.evaluate('__testTracks.length')
     load(page, url, source, output_format)
-    expect(page.locator('#durationBudget')).to_contain_text('Approximate narration room')
+    expect(page.locator('#durationBudget')).to_contain_text('left for explanations')
     record_note(page)
     notes = note_snapshot(page)
     page.locator('#export').click()
@@ -355,7 +516,13 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
         expect(page.locator('#export')).to_be_enabled()
     page.evaluate('window.__testEncodeFailure = true')
     page.locator('#export').click()
-    expect(page.locator('#error')).to_contain_text('Injected encoding failure', timeout=30000)
+    expect(page.locator('#error')).to_contain_text('Could not export the video', timeout=30000)
+    assert page.evaluate('window.__failedEncoding')
+    expect(page.locator('#error')).not_to_contain_text('Injected')
+    page.locator('#language').click()
+    expect(page.locator('#error')).to_contain_text('動画を書き出せません')
+    expect(page.locator('#exportStatus')).to_contain_text('書き出しに失敗')
+    page.locator('#language').click()
     expect(page.locator('#export')).to_be_enabled(timeout=15000)
     expect(page.locator('#result')).to_be_visible()
     assert page.locator('#resultVideo').get_attribute('src') == first_url, 'Previous result URL was replaced/revoked'
@@ -466,6 +633,11 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
             expect(page.locator('#sourceFile')).to_be_disabled()
             expect(page.locator('#cancelExport')).to_be_disabled()
             expect(page.locator('#exportStatus')).to_contain_text('Export failed' if phase=='reject' else 'Waiting for processing')
+            if phase in ('frame', 'reject'):
+                page.locator('#language').click()
+                expect(page.locator('#exportStatus')).to_contain_text('書き出しに失敗しました' if phase=='reject' else '中止を待っています')
+                page.locator('#language').click()
+                expect(page.locator('#exportStatus')).to_contain_text('Export failed' if phase=='reject' else 'Waiting for processing')
             assert page.evaluate('__cancelPhase') is None
             assert page.locator('#resultVideo').get_attribute('src') == first_url
             page.evaluate('()=>{window.__delayCancelCleanup=false;window.__releaseCleanup();}')
@@ -473,7 +645,8 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
             expect(page.locator('#cancelExport')).to_be_hidden()
             if phase=='reject':
                 expect(page.locator('#exportStatus')).to_contain_text('Export failed')
-                expect(page.locator('#error')).to_contain_text('Injected failure after cancel request')
+                expect(page.locator('#error')).to_contain_text('Could not export the video')
+                expect(page.locator('#error')).not_to_contain_text('Injected')
             else:
                 expect(page.locator('#exportStatus')).to_contain_text('Export cancelled')
                 expect(page.locator('#error')).to_be_empty()
@@ -531,7 +704,7 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
         for mode in ['quota', 'write']:
             page.evaluate('(mode) => {window.__storageFault=mode;}', mode)
             page.locator('#export').click()
-            expect(page.locator('#error')).to_contain_text('Failed:', timeout=30000)
+            expect(page.locator('#error')).to_contain_text('Could not export the video', timeout=30000)
             # The muxer may surface a close-on-errored-stream error instead of
             # the original quota exception; assert the actual fault was hit.
             assert page.evaluate('__storageFaults.at(-1)') == mode
@@ -601,9 +774,11 @@ def failed_export_preserves_result(page, url, source, out, output_format="webm")
 
 def failed_start(page, url, source, out):
     load(page, url, source)
-    page.evaluate("() => { MediaRecorder.prototype.start = function() {throw new Error('Injected start failure');}; }")
+    page.evaluate("() => { MediaRecorder.prototype.start = function() {window.__failedStart=true;throw new Error('Injected start failure');}; }")
     page.locator('#startNote').click()
-    expect(page.locator('#error')).to_contain_text('Injected start failure')
+    expect(page.locator('#error')).to_contain_text('Could not start the explanation')
+    assert page.evaluate('window.__failedStart')
+    expect(page.locator('#error')).not_to_contain_text('Injected')
     expect(page.locator('#startNote')).to_be_enabled()
     assert page.evaluate('__testTracks.every(t => t.readyState === "ended")')
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -648,7 +823,7 @@ def main():
     parser.add_argument('--url', default='http://127.0.0.1:8765/index.html')
     parser.add_argument('--out', type=Path, default=Path('/tmp/pause-tell-resilience'))
     parser.add_argument('--chromium', default='/usr/bin/chromium')
-    parser.add_argument('--case', choices=['silent_explanations', 'missing_recorder', 'unexpected_stop', 'recorder_error', 'failed_export', 'failed_start', 'hidden_permission', 'multiple_recovery'])
+    parser.add_argument('--case', choices=['editor_workflow', 'silent_explanations', 'missing_recorder', 'unexpected_stop', 'recorder_error', 'failed_export', 'failed_start', 'hidden_permission', 'multiple_recovery'])
     parser.add_argument("--output-format",choices=["webm","mp4"],default="webm",help="Native MP4 milestone failed-export case only")
     args = parser.parse_args()
     if args.output_format=="mp4" and args.case not in ("failed_export","silent_explanations"): parser.error("MP4 milestone requires --case failed_export")
@@ -658,6 +833,7 @@ def main():
                     'testsrc2=size=160x90:rate=15:duration=2', '-an', '-c:v', 'libvpx',
                     '-deadline', 'realtime', '-cpu-used', '8', str(source)], check=True)
     cases = {
+        'editor_workflow': editor_workflow,
         'silent_explanations': lambda *items: silent_explanations(*items,output_format=args.output_format),
         'missing_recorder': missing_recorder,
         'unexpected_stop': lambda *a: recording_failure(*a, kind='unexpected_stop'),
