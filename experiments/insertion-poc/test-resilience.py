@@ -222,11 +222,13 @@ def editor_workflow(page, url, source, out):
         ('text.txt','text/plain',b'text','動画ファイル'),
         ('broken.mp4','video/mp4',b'not video data','この動画を読み込めません')
     ]:
-        page.evaluate("window.scrollTo({top:document.body.scrollHeight,behavior:'instant'})")
+        # An error can arrive while the editor is still scrolling.
+        page.evaluate("window.scrollTo(0,document.body.scrollHeight)")
         page.locator('#sourceFile').set_input_files({'name':name, 'mimeType':mime, 'buffer':data})
         error = page.locator('#error')
         expect(error).to_contain_text(phrase)
         expect(error).to_be_focused()
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         expect(error).to_be_in_viewport(ratio=1)
         assert error.evaluate("e => e.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom")
         expect(page.locator('#confirmDialog')).to_be_hidden()

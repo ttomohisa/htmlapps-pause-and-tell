@@ -72,7 +72,11 @@ import { createDrawing, captureDrawingFrame, captureDrawingHistory, restoreDrawi
     errorNode.dataset.kind=kind;
     setMessage('error',ja,en);
     errorNode.focus({preventScroll:true});
-    errorNode.scrollIntoView({block:'nearest',behavior:'instant'});
+    // Let the editor finish its layout and interrupt any in-flight smooth
+    // scroll. Leave the viewport alone if the user has already moved on.
+    requestAnimationFrame(()=>{
+      if(document.activeElement===errorNode) errorNode.scrollIntoView({block:'start',behavior:'instant'});
+    });
   }
   class EditorError extends Error {
     constructor(ja,en) {
