@@ -8,12 +8,12 @@ Give the coding LLM the repository and this instruction:
 
 ## Recommended development loop
 
-1. Rewrite `APP_SPEC.md` with the concrete product.
+1. Check the current insertion contract at the top of `APP_SPEC.md` and update it for planned behavior changes.
 2. Inspect `components/` and reuse generic source snippets where they fit.
 3. Update `app.config.json`.
-4. Ask the LLM to inspect the existing source before replacing the sample.
-5. Let the LLM add exact dependencies only when justified, then require it to sync `dependencies.lock.json`.
-6. For dependency upgrades, use `scripts/update-dependency.ps1`; scheduled dependency Issues are notifications only.
+4. Inspect and edit `experiments/insertion-poc/index.template.html` and the adjacent JavaScript modules. Keep the historical `src/index.template.html` unchanged.
+5. Pin justified editor dependencies in `experiments/insertion-poc/package.json` and sync its `package-lock.json`.
+6. Review licenses and source notices before upgrading a dependency.
 7. Require the LLM to build after each meaningful implementation phase.
 8. Review `dist/dependency-manifest.json` and `dist/build-size-report.json` for unexpected packages, assets, or size growth.
 9. Open both generated HTML variants directly and test the core flow.

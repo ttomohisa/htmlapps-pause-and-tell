@@ -10,6 +10,8 @@ This file is the first instruction for any coding LLM or agent working in this r
 4. Inspect the current implementation before changing code.
 5. Implement, build, verify, and update documentation in the same task.
 
+**Current editor source** — Edit `experiments/insertion-poc/index.template.html` and the adjacent JavaScript modules, starting with `insertion-poc.js`. The directory name is historical. `src/index.template.html` preserves the old continuous recorder for comparison. Changes there do not reach the distributed editor.
+
 ## Non-negotiable product constraints
 
 - Generate two one-file release variants: readable `dist/index.html` and gzip self-extracting `dist/index.self-extract.html`. A normal build must also copy the readable file to the repository root as `<repository-name-without-htmlapps-prefix>.html` (for example `htmlapps-tap-counter` → `tap-counter.html`).
@@ -24,13 +26,16 @@ This file is the first instruction for any coding LLM or agent working in this r
 - Keyboard navigation, visible focus, labels, sufficient contrast, and reduced-motion behavior are required.
 - Japanese and English should live in the same HTML when the app is intended for both languages.
 - Do not use generic emoji as the main interface iconography. Prefer simple inline SVG icons.
-- Do not edit `dist/index.html`, `dist/index.self-extract.html`, or the generated repository-root HTML copy manually. Edit `src/index.template.html`, config, and build scripts; then rebuild.
+- Do not edit `dist/index.html`, `dist/index.self-extract.html`, or the generated repository-root HTML copy manually. Rebuild from `experiments/insertion-poc/` with the repository checks below.
 
 ## Dependency rules
 
 - Prefer browser-native APIs when they are reliable and reasonably small to implement.
 - Add third-party packages only when they materially reduce risk or complexity.
-- Add npm assets through `dependencies.json`; never paste minified third-party bundles into the source template.
+- For this editor, pin exact packages in `experiments/insertion-poc/package.json`, commit its npm lock and review source and license notices. The current builder rejects nonempty generic `dependencies.json` entries. Never paste minified third-party bundles into the editor.
+
+The following generic asset rules apply to the inherited template tools only.
+
 - Pin exact versions. Do not use `latest`, ranges, tags, or unversioned URLs in `dependencies.json`.
 - Keep `dependencies.lock.json` synchronized and committed. Builds must reject package tarballs whose SHA-256 differs from the lock. Never hand-edit a lock hash to make a failing build pass.
 - Configure dependency update checks with `updates.policy` (`patch`, `minor`, `major`, or `manual`) when appropriate. The scheduled workflow may maintain an Issue, but it must not change versions, commit dependency updates, or open a dependency PR automatically.
@@ -44,19 +49,16 @@ This file is the first instruction for any coding LLM or agent working in this r
 
 ## Source organization
 
-The template intentionally keeps the app in one source HTML so that an LLM can understand the complete runtime without chasing a large module graph.
-
-Inside `src/index.template.html`:
+The editor's `build.mjs` bundles the adjacent modules with esbuild and inserts them into `experiments/insertion-poc/index.template.html`.
 
 - Keep design tokens and responsive rules near the top.
-- Keep reusable embedded-asset loading code generic.
 - Keep application state explicit and serializable where practical.
 - Mark the replaceable app area with `APP:BEGIN` and `APP:END` comments.
-- Keep translations in one clearly named object.
+- Use the existing bilingual data attributes and message helpers for visible text and accessible names.
 - Avoid global mutable state except the documented `window.StandaloneAssets` API and reusable component APIs such as `window.AppConfirm`.
 - Add comments for non-obvious algorithms, browser workarounds, and performance-sensitive paths.
 
-If the application becomes too large for safe single-file source editing, split development source under `src/` and update the builder to concatenate it. The release must still be one HTML file.
+Keep additional editor modules beside `insertion-poc.js` and import them through that entry. The release must still be one HTML file.
 
 ## Reusable UI components
 
@@ -68,7 +70,7 @@ If the application becomes too large for safe single-file source editing, split 
 - `components/async-state.html` is the canonical source-generation and async-phase guard for file/media processing. Use it or an equivalent explicit generation token to reject stale results.
 - `components/mobile-bottom-bar.html` is the canonical fixed smartphone navigation / workflow bar when an app benefits from 3-5 persistent destinations or actions. It supports safe areas, icons + labels, true mobile page tabs, backward-compatible section targets, disabled actions, and application actions.
 - `components/webrtc-qr-pairing.html` is the canonical fully serverless WebRTC pairing pattern. Reuse its role chooser, chunked QR handoff, camera scanner, full ICE-gathering guard, diagnostics, delayed Answer creation, stale-attempt cleanup, and pre-connect retry behavior instead of rebuilding manual signaling ad hoc. It requires the pinned embedded assets in `examples/dependencies.webrtc-qr.json`.
-- Component files are source snippets, not runtime bundles. Copy or adapt the needed CSS, HTML, and JavaScript into `src/index.template.html` so the final release remains one self-contained HTML file. Most components are dependency-free; dependency-aware components must use `dependencies.json` / `StandaloneAssets`, never runtime CDNs.
+- Adapt component snippets in the current editor template and JavaScript modules. Bundle any required dependencies locally and keep the release self-contained.
 - Prefer `AppConfirm.ask()` over `window.confirm()` for irreversible deletion, overwrite, and other meaningful destructive actions. If the action is reliably reversible, prefer `AppToast.show()` with Undo instead of a pre-action confirmation.
 - Use `tone: 'danger'` for destructive confirmation buttons.
 - Pass localized title, message, and button labels from the application's translation object whenever practical.

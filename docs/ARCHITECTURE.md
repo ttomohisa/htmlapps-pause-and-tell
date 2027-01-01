@@ -1,23 +1,32 @@
 # Current Pause & Tell integration
 
-Normal distribution uses `experiments/insertion-poc/` source modules, bundled by esbuild with pinned npm integrity. `build-standalone.ps1` invokes that build and reuses canonical metadata, root-copy and self-extract generation/verification. The source video is decoded/re-encoded with independent narration and frame-quantized 15 fps drawing snapshots at export. Completed strokes are shared between immutable output-frame snapshots; only an in-progress stroke is copied to prevent pointer changes from rewriting earlier frames. `drawing.js` is shared by recording preview and encoded-frame rendering. Root and prior insertion preview route serve the same editor. `src/index.template.html` is historical live-recorder code, not the build entry. Earlier template architecture below remains relevant only where it does not conflict with this product entry.
+Edit `experiments/insertion-poc/index.template.html` and the JavaScript modules in that directory. Its `build.mjs` bundles `insertion-poc.js` through esbuild. Both the root route and the earlier insertion preview route serve this editor. The historical `src/index.template.html` preserves the former continuous recorder for comparison.
 
-# Architecture
+## Media pipeline
+
+The editor checks the candidate's tracks and decodes its first frame in a detached video element. The current preview and session stay intact until the user confirms the replacement. Failed and cancelled candidates release their own resources.
+
+`export-format.js` fits display-oriented dimensions within 1920 pixels on the long edge and 1080 on the short edge. The drawing canvas, immutable freeze frames, capability probe and render canvas use the same even dimensions. CSS scales only the displayed preview. `drawing.js` renders normalized coordinates for both preview and export. Completed strokes are shared between immutable 15 fps snapshots. Only the active stroke needs copying.
+
+`timeline.js` maps each original frame to the output in chronological order. Export consumes a single ordered sequence of source timestamps, pausing that sequence to render explanations. A new result replaces the previous download only after successful preview decoding.
 
 ## Overview
 
-The repository separates editable source from the release artifact:
+The repository separates editable source from the release artifacts.
 
 ```text
 app.config.json              Product metadata
 APP_SPEC.md                  Product behavior and acceptance contract
-dependencies.json            Exact npm packages, assets, and update policy
-dependencies.lock.json       Committed tarball SHA-256 lock
-components/                   Reusable source snippets copied/adapted into apps
-src/index.template.html      Editable application source
+experiments/insertion-poc/
+  index.template.html        Editor layout, styles, bilingual controls and Help
+  insertion-poc.js           Runtime entry with adjacent JavaScript modules
+  build.mjs                  Embedded editor bundle, icon and library license
+  package.json               Editor runtime and build dependencies
+  package-lock.json          Exact npm versions and integrity
+components/                  Reusable source snippets
+src/app-info.json            Offline version and license configuration
+src/index.template.html      Historical recorder for comparison only
 build-standalone.ps1         Dependency lock verification, embed, and build
-scripts/check-dependency-updates.ps1  Update discovery/reporting
-scripts/update-dependency.ps1          Reviewed upgrade helper
 scripts/verify-standalone.ps1 Static release checks
 <repo-name-without-htmlapps->.html  Generated repository-root copy of the readable artifact
 dist/index.html              Generated readable release artifact
@@ -30,11 +39,21 @@ dist/build-size-report.json    Generated size and embedded-asset storage report
 
 ## Reusable component layer
 
-`components/` contains reusable source snippets for common UI and connection patterns. These files are not loaded at runtime and are not a separate bundle layer. An app copies or adapts the needed CSS, HTML, and JavaScript into `src/index.template.html`, preserving the one-file runtime model. Most components are dependency-free; dependency-aware components use the same pinned embedded-asset pipeline as the rest of the app.
+`components/` contains reusable source snippets for common UI and connection patterns. These files are not loaded at runtime and are not a separate bundle layer. Adapt the needed CSS, HTML and JavaScript in the editor template and modules under `experiments/insertion-poc/`.
 
 The starter includes the canonical confirmation and toast APIs in the default source, while `components/` also carries the mobile bottom bar/page-tabs pattern, compact popover, preset/custom setting field, async source-state guard, and a fully serverless WebRTC QR-pairing component. Reversible operations should normally use Toast + Undo; irreversible/high-risk operations use `AppConfirm`. The WebRTC component is dependency-aware and uses the normal pinned embedded-asset pipeline rather than a runtime CDN. See `docs/COMPONENTS.md` and `docs/WEBRTC_QR_PAIRING.md`.
 
-## Build pipeline
+## Editor build
+
+1. Run `scripts/check-powershell-syntax.ps1`, then `scripts/check-repository.ps1`.
+2. The root `build-standalone.ps1` runs `npm ci --ignore-scripts` and `node build.mjs` in the editor directory, verifies the installed runtime dependency against the npm lock and embeds the build metadata and offline app information.
+3. The build verifies the readable HTML, copies it to the repository root, creates and verifies the gzip self-extracting HTML and writes the manifests and size report.
+
+## Inherited template reference
+
+The following generic dependency tools, placeholders and embedded asset API describe the original template. The insertion editor uses its npm lock and inline bundle instead. The current builder requires the generic `dependencies.json` list to be empty.
+
+### Generic build pipeline
 
 1. Read `app.config.json`, `dependencies.json`, and `dependencies.lock.json`.
 2. Require one matching lock entry for every configured dependency.
@@ -53,7 +72,7 @@ The starter includes the canonical confirmation and toast APIs in the default so
 15. Write manifests, `build-size-report.json`, and `dist/.nojekyll`; emit warning-only size-budget messages when configured thresholds are exceeded.
 16. Reject the declared unresolved build placeholders and common external runtime resource references.
 
-## Dependency maintenance lifecycle
+### Dependency maintenance lifecycle
 
 The runtime build stays deterministic while release discovery remains separate from source changes:
 
@@ -65,7 +84,7 @@ The runtime build stays deterministic while release discovery remains separate f
 
 The update checker is a repository-maintenance network operation. It does not run inside the distributed browser app and does not weaken the app's runtime `connect-src 'none'` boundary.
 
-## Build placeholders
+### Build placeholders
 
 The source template contains exactly one of each data placeholder:
 
@@ -77,7 +96,7 @@ The source template contains exactly one of each data placeholder:
 
 Do not rename or duplicate these placeholders without changing the builder and verifier. Other runtime identifiers that happen to use a `__NAME__` convention are allowed and must not be rejected as build placeholders.
 
-## Embedded asset API
+### Embedded asset API
 
 The generated page exposes `window.StandaloneAssets`:
 
@@ -96,19 +115,19 @@ const module = await StandaloneAssets.importModule('library-id', 'main');
 
 Blob URLs are revoked after script/module loading and on page exit. Gzip assets are expanded with native `DecompressionStream` and cached in memory after first use.
 
-### Important limitation
+#### Important limitation
 
 `importModule` does not rewrite relative imports inside a module. Choose a self-contained browser bundle, list every required file and implement a package-specific loader, or bundle the library before embedding.
 
-## Runtime security boundary
+### Runtime security boundary
 
 The default Content Security Policy blocks ordinary fetch/XHR/WebSocket-style runtime connections with `connect-src 'none'`. It also blocks frames, objects, forms, and external base URLs. Inline CSS and JavaScript are allowed because the release is intentionally one HTML document. Embedded scripts and workers may be loaded through `blob:` URLs. An application that intentionally uses peer-to-peer WebRTC DataChannels may still keep this CSP and the fully serverless `iceServers: []` design; its privacy copy must distinguish “no server/cloud transfer” from “no data leaves this device.”
 
 Static scanning is a guardrail, not a proof. Browser developer tools should still be used to verify that the generated app makes no unexpected request.
 
-## Large applications
+### Large applications
 
-Keep source in one HTML while it remains understandable. When an app grows substantially, development files may be split under `src/` and assembled by the build script. Preserve these properties:
+Keep these properties when organizing development modules.
 
 - Two generated one-file release variants.
 - Pinned and auditable dependencies.

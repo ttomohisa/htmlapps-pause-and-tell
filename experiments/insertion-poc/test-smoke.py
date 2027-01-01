@@ -129,7 +129,7 @@ def main():
             page.locator('#sourceFile').set_input_files(str(larger))
             page.locator('#editor').wait_for(state='visible',timeout=25000)
             assert '20.0s' in page.locator('#sourceInfo').inner_text()
-            assert not page.locator('#startNote').is_disabled()
+            expect(page.locator('#startNote')).to_be_enabled()
         if a.multiple:
             with page.expect_file_chooser() as picker:
                 page.locator('#sourceFallbackButton').click()
@@ -242,9 +242,11 @@ def main():
             assert page.locator('#noteList .note-item').count()==1
             broken=a.out/'broken-video.mp4'
             broken.write_bytes(b'not a video')
+            preview=page.locator('#drawCanvas').evaluate('canvas=>canvas.toDataURL()')
             page.locator('#sourceFile').set_input_files(str(broken))
-            page.locator('#confirmAccept').click()
-            wait_for(lambda:bool(page.locator('#error').inner_text()))
+            expect(page.locator('#error')).to_contain_text('この動画を読み込めません')
+            expect(page.locator('#confirmDialog')).not_to_be_visible()
+            assert page.locator('#drawCanvas').evaluate('canvas=>canvas.toDataURL()')==preview
             assert page.locator('#noteList .note-item').count()==1
             assert page.locator('#sourceVideo').evaluate('(v)=>v.readyState>=2')
             # Add a second explanation near the end without losing the original.

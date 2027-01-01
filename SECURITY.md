@@ -31,7 +31,13 @@ A generated HTML file is executable code. Distribute it through a trusted channe
 
 If an app uses `components/webrtc-qr-pairing.html`, treat the paired browser as an explicit data recipient. “No server upload” does not mean “data never leaves this device.” Keep the manual signaling and `iceServers: []` boundary visible in the UI/help text, and do not silently add STUN/TURN later.
 
-## Pause & Tell v0.8.0 application trust boundary
+## Current insertion editor
+
+Both file pickers and drag and drop use the same local validation. The editor checks file size, type, media tracks, duration and display dimensions, then loads the first frame in a detached video element. A failed or cancelled replacement releases the candidate and keeps the current work. The preview uses a local Blob URL. Error messages give recovery steps without displaying raw decoder exceptions.
+
+Explanations last only for the current session. Silent explanations never request the microphone. Where supported, export can use a browser-managed temporary file. Normal cleanup removes it, but a crash may leave it behind. The app keeps `connect-src 'none'` and `worker-src 'none'`. Explicit sharing sends only the finished video to the chosen destination.
+
+## Historical v0.8.0 recorder trust boundary
 
 Pause & Tell is a standalone browser recording app. The user selects a short local video and explicitly enables microphone recording. Video frames, audio tracks and annotations are handled in memory with browser-native APIs and `MediaRecorder`. There is **no app backend, automatic upload, analytics, CDN, remote font, WebRTC or remote API**. The app declares `default-src 'none'`, `connect-src 'none'` and `worker-src 'none'`, with only the local media Blob/data URLs and embedded CSS/JavaScript needed by the single HTML.
 

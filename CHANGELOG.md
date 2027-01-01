@@ -1,4 +1,10 @@
+## 1.0.4 - 2027-01-01
 
+- Check the new video and its first frame before asking to discard work. An unreadable file or cancelled change keeps the source, selected drawing, explanations and previous output.
+- Preserve HD video up to 1920 pixels on the long edge and 1080 on the short edge. Show the output dimensions before and after export. Read source frames in order to avoid repeatedly decoding the same frames.
+- Focus the drawing tools when editing starts. Keyboard activation of Point moves focus to the video. Finishing or cancelling returns focus to the original control.
+- Bring errors into view and give recovery steps in Japanese and English. Language changes update progress, results and accessible names. Help now covers silent explanations alongside narration.
+- Point contributor and agent instructions to the current insertion editor.
 
 ## 1.0.3 - 2026-12-27
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real-browser drawing/history capture and encoded-frame parity regression."""
-import argparse,base64,json,subprocess,time
+import argparse,base64,json,subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -9,9 +9,12 @@ p=argparse.ArgumentParser();p.add_argument('--url',default='http://127.0.0.1:876
 source=a.out/'source.webm'
 run(['ffmpeg','-v','error','-y','-f','lavfi','-i','color=c=0x404040:s=320x180:r=15:d=4','-an','-c:v','libvpx',str(source)])
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
+ # Keep the simulated microphone on Chromium's audio capture clock.
+ b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=[
+  '--no-sandbox','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream',
+  '--autoplay-policy=no-user-gesture-required'])
  page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- page.add_init_script("""Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{const c=new AudioContext();await c.resume();const o=c.createOscillator(),d=c.createMediaStreamDestination();o.connect(d);o.start();return d.stream;}});document.addEventListener('pointerdown',e=>{if(e.target.id==='drawCanvas')window.__drawingPointer=e.pointerId},true);window.__recordStart=0;const start=MediaRecorder.prototype.start;MediaRecorder.prototype.start=function(...args){window.__recordStart=performance.now();return start.apply(this,args)};""")
+ page.add_init_script("""document.addEventListener('pointerdown',e=>{if(e.target.id==='drawCanvas')window.__drawingPointer=e.pointerId},true);window.__recordStart=0;const start=MediaRecorder.prototype.start;MediaRecorder.prototype.start=function(...args){window.__recordStart=performance.now();return start.apply(this,args)};""")
  page.goto(a.url)
  def drop_source(name):
   page.evaluate("""data=>{const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0))],data.name,{type:'video/webm'}));document.querySelector('#sourceDropZone').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));}""",{'bytes':base64.b64encode(source.read_bytes()).decode(),'name':name})
@@ -24,7 +27,17 @@ with sync_playwright() as p:
  samples=[]
  def sample(name):
   page.wait_for_timeout(180)
-  samples.append(page.evaluate("name=>({name,at:(performance.now()-window.__recordStart)/1000,pixels:Array.from(document.querySelector('#drawCanvas').getContext('2d').getImageData(0,0,320,180).data)})",name));page.wait_for_timeout(180)
+  # Transferring 230,400 numbers per frame through Playwright can stall the
+  # synthetic microphone. Keep every RGBA byte and send one string instead.
+  frame=page.evaluate("""name=>{
+    const at=(performance.now()-window.__recordStart)/1000;
+    const bytes=document.querySelector('#drawCanvas').getContext('2d').getImageData(0,0,320,180).data;
+    let raw='';
+    for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return {name,at,pixels:btoa(raw)};
+  }""",name)
+  frame['pixels']=base64.b64decode(frame['pixels'])
+  samples.append(frame);page.wait_for_timeout(180)
  def gesture(tool,color):
   page.locator('[data-draw-tool='+tool+']').click();page.locator('[data-draw-color='+color+']').click();page.locator('#drawCanvas').scroll_into_view_if_needed();r=page.locator('#drawCanvas').bounding_box()
   page.mouse.move(r['x']+r['width']*.2,r['y']+r['height']*.3);page.mouse.down();page.mouse.move(r['x']+r['width']*.7,r['y']+r['height']*.7,steps=6);page.mouse.up()

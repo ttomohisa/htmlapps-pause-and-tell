@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import {exportFormat, resultFilename, compositionBudget} from './export-format.js';
+import {exportFormat, resultFilename, compositionBudget, outputDimensions} from './export-format.js';
+for(const [w,h,width,height] of [
+  [320,180,320,180],[1280,720,1280,720],[1920,1080,1920,1080],
+  [3840,2160,1920,1080],[1440,1440,1080,1080],[2048,1536,1440,1080],
+  [2800,2100,1440,1080],[1001,501,1000,500]
+]) {
+  assert.deepEqual(outputDimensions(w,h),{width,height});
+  assert.deepEqual(outputDimensions(h,w),{width:height,height:width});
+}
+for(const bad of [0,-1,NaN,Infinity])assert.throws(()=>outputDimensions(bad,720),RangeError);
+console.log('PASS display dimensions, orientation, even rounding and output limits');
 assert.equal(exportFormat('webm').video,'vp8');assert.equal(exportFormat('webm').audio,'opus');
 assert.equal(exportFormat('mp4').video,'avc');assert.equal(exportFormat('mp4').audio,'aac');
 assert.equal(exportFormat('mp4').mime,'video/mp4');assert.equal(exportFormat('mp4').maxSeconds,30);
